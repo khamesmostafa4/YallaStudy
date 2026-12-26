@@ -49,7 +49,14 @@ async function test() {
   const seed=()=>{
     window.Android={aiPost(){},hasSecret(){return true},lock(){},unlock(){},version(){return '0.23.0-preview'},ytGet(){},setReminder(){}};
     window.WebSocket=class{close(){}};
+    window.launchStates=[];
+    new MutationObserver(records=>{
+      for(const record of records)if(record.target.id==='appLaunch'&&record.target.classList.contains('leaving')){
+        window.launchStates.push(getComputedStyle(record.target).animationName);
+      }
+    }).observe(document,{subtree:true,attributes:true,attributeFilter:['class']});
     if(!localStorage.getItem('user')){
+      localStorage.setItem('look',JSON.stringify({theme:'light',pal:'green',lite:0}));
       localStorage.setItem('user',JSON.stringify({name:'طالب',f:false}));
       localStorage.setItem('subjects',JSON.stringify([{id:'math',name:'الرياضيات واختبار مادة طويلة للغاية',exam:new Date().toISOString().slice(0,10)}]));
       localStorage.setItem('stats',JSON.stringify({days:{[new Date().toLocaleDateString('en-CA')]:45},count:3}));
@@ -59,17 +66,50 @@ async function test() {
   await send('Page.addScriptToEvaluateOnNewDocument',{source:'('+seed.toString()+')()'});
   await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await send('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/'});
-  let ready=false;
-  for(let i=0;i<100;i++){
-    if(await run("!!document.getElementById('welcome')?.textContent.includes('طالب') && !!document.querySelector('#files .subject')")){ready=true;break}
-    await sleep(100);
-  }
-  assert(ready,'Application failed to boot');
+  const ready=async()=>{
+    for(let i=0;i<100;i++){
+      try{
+        if(await run("!!document.getElementById('welcome')?.textContent.includes('طالب') && !!document.querySelector('#files .subject') && document.getElementById('appLaunch')?.hidden && !document.getElementById('home').inert"))return;
+      }catch(e){if(!/context|navigat/i.test(e.message))throw e}
+      await sleep(100);
+    }
+    throw Error('Application failed to boot or launch overlay did not clear');
+  };
+  await ready();
+  assert(await run("window.launchStates.includes('fadeout')"),'Normal launch transition was not applied');
   assert(await run("document.getElementById('storageWarning').hidden"),'Storage warning at boot');
   const click=sel=>run('document.querySelector('+JSON.stringify(sel)+').click(); true');
   const visible=sel=>run('!!document.querySelector('+JSON.stringify(sel)+')?.getClientRects().length');
   assert(await visible('#free'));
   assert(await run("document.getElementById('todaystudy').textContent.includes('45')"));
+  // Test the animated screen switch and the transform-only RTL tab indicator.
+  const pageAnimation=await run(`(() => {
+    document.querySelector('[data-t="subjects"]').click();
+    return document.getAnimations().some(a=>a.id==='ys-tab-enter'&&a.effect.target.dataset.screen==='subjects');
+  })()`);
+  assert(pageAnimation,'No entrance motion on tab switch');
+  await sleep(240);
+  const indicator=await run(`(() => {
+    const nav=document.getElementById('nav'),style=getComputedStyle(nav,'::before'),w=parseFloat(style.width);
+    return {dx:new DOMMatrix(style.transform).m41,w};
+  })()`);
+  assert(Math.abs(indicator.dx+indicator.w)<2,`RTL tab indicator misaligned: ${JSON.stringify(indicator)}`);
+  await run(`(() => {
+    for(const tab of ['planner','room','home'])document.querySelector('[data-t="'+tab+'"]').click();
+    return true;
+  })()`);
+  assert(await run("document.getElementById('home').dataset.tab==='home' && document.getAnimations().filter(a=>a.id==='ys-tab-enter').every(a=>a.effect.target.dataset.screen==='home')"));
+  // Drag move and cancellation must leave the expected tab selected.
+  const drag=cancel=>run(`(() => {
+    const nav=document.getElementById('nav');
+    const x=key=>{const r=nav.querySelector('[data-t="'+key+'"]').getBoundingClientRect();return r.left+r.width/2};
+    const a=x('home'),b=x('subjects');
+    for(const [type,clientX] of [['pointerdown',a],['pointermove',b],[${JSON.stringify(cancel?'pointercancel':'pointerup')},b]])nav.dispatchEvent(new PointerEvent(type,{pointerId:1,button:0,clientX,bubbles:true}));
+    return document.getElementById('home').dataset.tab;
+  })()`);
+  assert.equal(await drag(true),'home');await sleep(80);
+  assert.equal(await drag(false),'subjects');await sleep(240);
+  await click('[data-t="home"]');
   for(const theme of ['light','dark']){
     await click('#burger');await click('[data-th="'+theme+'"]');await click('#menuclose');await sleep(260);
     for(const width of [320,390,768]){
@@ -93,6 +133,10 @@ async function test() {
   await click('[data-t="subjects"]');
   await click('#files .subject summary');
   assert(await visible('.subject .subbody'));
+  await click('#files .subject summary');
+  assert(!(await visible('.subject .subbody')),'Details close should not wait for animation');
+  await click('#files .subject summary');
+  assert(await visible('.subject .subbody'));
   await click('#subtoggle');
   await run("document.getElementById('subname').value='برمجة';true");await click('#subgo');
   assert(await run("JSON.parse(localStorage.getItem('subjects')).some(s=>s.name==='برمجة')"));
@@ -103,8 +147,27 @@ async function test() {
   await click('[data-t="home"]');await click('#free');assert(await visible('#focus'));assert(!(await visible('#home')));
   await click('#stopbtn');await click('#cbtns button:nth-child(2)');assert(await visible('#home'));
   assert(await run("document.getElementById('storageWarning').hidden"));
+  // Lightweight mode disables JS and CSS motion, including delayed drawer close.
+  await click('#burger');await click('#litefx');await click('#menuclose');
+  assert(await run("document.getElementById('menu').hidden && document.documentElement.classList.contains('lite')"));
+  assert(await run(`(() => {
+    document.querySelector('[data-t="planner"]').click();
+    return !document.getAnimations().some(a=>a.id==='ys-tab-enter')&&getComputedStyle(document.getElementById('nav'),'::before').transitionDuration==='0s';
+  })()`),'Lite mode did not disable motion');
+  await click('#burger');await click('#litefx');await click('#menuclose');await sleep(200);
+  await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await sleep(80);
+  assert(await run(`(() => {
+    document.querySelector('[data-t="subjects"]').click();
+    return !document.getAnimations().some(a=>a.id==='ys-tab-enter')&&getComputedStyle(document.getElementById('nav'),'::before').transitionDuration==='0s';
+  })()`),'System reduced motion was ignored');
+  await send('Page.reload');
+  await sleep(120);await ready();
+  assert(await run("window.launchStates.length===0 && document.getElementById('appLaunch').hidden"),'Reduced-motion launch should have no exit delay');
+  assert(await run("JSON.parse(localStorage.getItem('subjects')).some(s=>s.name==='برمجة') && JSON.parse(localStorage.getItem('tasks'))[0].done"),'Data lost on relaunch');
   assert.deepEqual(errors,[]);
   console.log('PASS: browser boot, 5 tabs, RTL layouts at 320/390/768px in light/dark, subject and task persistence, timer and settings.');
+  console.log('PASS: launch fade, rapid tab changes, RTL indicator drag/cancel, immediate details close, lite and OS reduced motion, relaunch data integrity.');
 }
 test().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{
   ws?.close();proc?.kill();server.close();setTimeout(()=>{try{fs.rmSync(profile,{recursive:true,force:true})}catch{}},500);
