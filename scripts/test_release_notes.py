@@ -1,6 +1,7 @@
 import unittest
+from unittest.mock import patch
 from release_notes import ARABIC, build_notes, release_content, MARKER
-from release_maintenance import archive_patch, planned_archives, preserved_notes, retained_preview_notes, preview, reviewed_translation
+from release_maintenance import apply_patch, archive_patch, draft_tag_repair, planned_archives, preserved_notes, retained_preview_notes, preview, reviewed_translation
 
 
 def item(tag, pre=False, draft=False, assets=None, body=''):
@@ -20,6 +21,20 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotIn('com.study.corner.preview',build_notes('0.24.0','official'))
         with self.assertRaises(ValueError):
             release_content('99.99.99')
+
+    def test_draft_tag_is_preserved(self):
+        r = item('v0.24.0-preview.75', True, True, ['YallaStudy-Test-0.24.0.apk'])
+        r['id'] = 42
+        r['name'] = 'Archived · v0.24.0-preview.75'
+        with patch('release_maintenance.call_gh', return_value=r) as gh:
+            apply_patch('owner/repo', r, {'name': r['name']})
+            self.assertEqual(gh.call_args.args[1]['tag_name'], r['tag_name'])
+        old = {**r, 'tag_name': 'untagged-123', 'body': '<!-- yallastudy-archived-preview -->'}
+        history = {r['tag_name']: {'release_id': r['id'], 'asset_ids': [0]}}
+        with patch('release_maintenance.history_rows', return_value=history), patch('release_maintenance.call_gh', return_value={'ref': 'refs/tags/' + r['tag_name']}):
+            repaired = draft_tag_repair('owner/repo', old)
+            self.assertEqual(repaired['tag_name'], r['tag_name'])
+            self.assertTrue(repaired['draft'])
 
     def test_unreviewed_localized_notes_are_not_overwritten(self):
         old = item('v0.23.0', body='\u0646\u0633\u062e\u0629 changed')
