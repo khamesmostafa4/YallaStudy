@@ -8,6 +8,14 @@ const Study24=(()=>{
   const matches=(query,...values)=>normalize(query).split(/\s+/).filter(Boolean).every(q=>values.some(v=>normalize(v).includes(q)));
   const examList=s=>[...(validDate(s.exam)?[{id:'main',title:'الامتحان',date:s.exam}]:[]),...(Array.isArray(s.exams)?s.exams.filter(e=>e&&validDate(e.date)):[])].sort((a,b)=>a.date.localeCompare(b.date));
   const nextExam=(s,today)=>examList(s).find(e=>e.date>=today);
+  // The nearest upcoming date includes extra exams and today's exam. Past
+  // exams and subjects without a future date stay at the end of the list.
+  function sortSubjectsByExam(subjects,today){
+    return subjects.map((s,i)=>({s,i,exam:nextExam(s,today)?.date||'9999-12-31'}))
+      .sort((a,b)=>a.exam.localeCompare(b.exam)||String(a.s.name||'').localeCompare(String(b.s.name||''),'ar')||a.i-b.i)
+      .map(x=>x.s);
+  }
+
   // Reserve one revision and one practice exam for every dated exam.
   // The stable key includes the date, so rescheduling an exam creates a new
   // proposed pair without disturbing historical completed work.
@@ -133,6 +141,6 @@ const Study24=(()=>{
     }
     return next;
   }
-  return {clamp,date,validDate,shift,normalize,matches,examList,nextExam,examPrepUnits,makePlan,taskDate,tasksFor,cardKey,rateCard,allCards,dueCards,lines,decodeBlob,mergePrefs};
+  return {clamp,date,validDate,shift,normalize,matches,examList,nextExam,sortSubjectsByExam,examPrepUnits,makePlan,taskDate,tasksFor,cardKey,rateCard,allCards,dueCards,lines,decodeBlob,mergePrefs};
 })();
 if(typeof module!=='undefined')module.exports=Study24;

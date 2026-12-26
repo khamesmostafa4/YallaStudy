@@ -2,6 +2,7 @@
 """Lightweight, platform-independent checks for the Android/WebView source."""
 from html.parser import HTMLParser
 from pathlib import Path
+from release_notes import release_content
 import re
 import os
 import shutil
@@ -53,6 +54,7 @@ def main():
     version = re.search(r"versionName\s+['\"]([^'\"]+)['\"]", GRADLE.read_text()).group(1)
     ui_version = re.search(r"APP_VERSION\s*=\s*['\"]([^'\"]+)['\"]", html).group(1)
     assert version == ui_version, f"Version mismatch: Android {version}, UI {ui_version}"
+    release_content(version)  # never ship a version without its own notes
     parser = Scripts()
     parser.feed(html)
     assert parser.scripts, "No inline JavaScript found"
@@ -63,6 +65,7 @@ def main():
             subprocess.run(["node", "--check", str(path)], check=True)
     subprocess.run(["node", str(ROOT / "scripts/test_stability.js")], check=True)
     subprocess.run(["node", str(ROOT / "scripts/test_study24.js")], check=True)
+    subprocess.run(["python3", str(ROOT / "scripts/test_release_notes.py")], check=True)
     browsers = [shutil.which(name) for name in ("google-chrome", "chromium", "chromium-browser")]
     browser = next((b for b in browsers if b and subprocess.run([b, "--version"],
                          capture_output=True).returncode == 0), None)

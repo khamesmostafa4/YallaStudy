@@ -210,6 +210,14 @@ async function test() {
   assert(await run("JSON.parse(localStorage.getItem('study24mocks'))[0].attempts[0].score===10 && JSON.parse(localStorage.getItem('tasks')).find(t=>t.kind==='exam-mock').done"));
   await click('#qclose');
   console.log('PASS: paged weekly plan, responsive preview at 320/390/768px, daily filters and progress, exam review, mock generation using selected material, saved results');
+  await click('[data-t="subjects"]');await click('#subtoggle');
+  await run("document.getElementById('subname').value='شبكات';true");await click('#subgo');
+  await run(`(() => {const card=[...document.querySelectorAll('#files .subject')].find(x=>x.querySelector('.sname').textContent==='شبكات');const det=card.querySelector('.subset');det.open=true;const field=det.querySelector('input[type=date]'),d=new Date();field.value=[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');field.dispatchEvent(new Event('change'));return true})()`);
+  await run("document.getElementById('libsort').value='exam';document.getElementById('libsort').dispatchEvent(new Event('change'));true");
+  assert(await run("[...document.querySelectorAll('#files .sname')].map(x=>x.textContent).join('|')==='شبكات|الرياضيات واختبار مادة طويلة للغاية|برمجة'"),'Subjects not sorted by upcoming exam');
+  assert(await run("JSON.parse(localStorage.getItem('study24libsort'))==='exam'"));
+  console.log('PASS: exam date sorting in library, undated subjects last, sort preference saved');
+
 
   await click('[data-t="home"]');await click('#free');assert(await visible('#focus'));assert(!(await visible('#home')));
   await click('#stopbtn');await click('#cbtns button:nth-child(2)');assert(await visible('#home'));
@@ -237,6 +245,7 @@ async function test() {
   await ready();
   assert(await run("window.launchStates.length===0 && document.getElementById('appLaunch').hidden"),'Reduced-motion launch should have no exit delay');
   assert(await run("JSON.parse(localStorage.getItem('subjects')).some(s=>s.name==='برمجة') && JSON.parse(localStorage.getItem('tasks'))[0].done"),'Data lost on relaunch');
+  assert(await run("document.getElementById('libsort').value==='exam'"),'Sort preference lost on relaunch');
   assert.deepEqual(errors,[]);
   console.log('PASS: browser boot, 5 tabs, RTL layouts at 320/390/768px in light/dark, subject and task persistence, timer and settings.');
   console.log('PASS: launch fade, rapid tab changes, RTL indicator drag/cancel, immediate details close, lite and OS reduced motion, relaunch data integrity.');

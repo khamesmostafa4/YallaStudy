@@ -13,6 +13,9 @@ assert.equal(plan.unscheduled[0].key,'c');
 // distinct exam and no duplicate completed/manual preparation tasks.
 const subjects=[{id:'math',name:'رياضيات',exam:'2026-12-29',exams:[{id:'final',title:'Final',date:'2027-01-03'}]},
  {id:'physics',name:'فيزياء',exam:'2026-12-28'},{id:'archived',archived:true,exam:'2026-12-28'}];
+const sorting=[{id:'no',name:'No date'},{id:'past',name:'Past',exam:'2026-12-25'},{id:'far',name:'Far',exam:'2026-12-29'},{id:'extra',name:'Extra',exam:'2027-01-04',exams:[{id:'x',date:'2026-12-27'}]},{id:'today',name:'Today',exam:today}];
+assert.deepEqual(S.sortSubjectsByExam(sorting,today).map(x=>x.id),['today','extra','far','no','past']);
+assert.equal(sorting[0].id,'no','Sorting must not mutate the saved subject list');
 const prep=S.examPrepUnits(subjects,{today,minutes:60,work:25});
 assert.equal(prep.length,6);
 const reserved=S.makePlan([...prep,{key:'normal',sid:'math',deadline:'2026-12-28',priority:1,minutes:60}],{today,minutes:60,days:[0,1,2,3,4,5,6]});
