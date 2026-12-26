@@ -18,12 +18,15 @@ import java.util.Calendar;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.json.JSONObject;
+import org.json.JSONArray;
 
 /** Reminds when the app has not been opened for a while; every visit pushes the alarm back. */
 public class Reminder extends BroadcastReceiver {
     static final int ID = 1;
     private static final String ACTION = "com.study.corner.REMIND";
     private static final String ACTION_UPD = "com.study.corner.UPDCHECK";
+    private static final String ACTION_STUDY = "com.study.corner.STUDY_REMIND";
+    private static final String CHANNEL_STUDY = "study_schedule";
     private static final String CHANNEL = "remind";
     private static final String CHANNEL_UPD = "update";
     private static final long UPD_EVERY_MS = 6L * 3600 * 1000;
@@ -152,8 +155,55 @@ public class Reminder extends BroadcastReceiver {
         p.edit().putString("seen", tag).apply();
     }
 
+    static void setStudyReminders(Context c, String json) {
+        try {
+            JSONArray input = new JSONArray(json), clean = new JSONArray();
+            long now=System.currentTimeMillis();
+            for (int i=0; i<Math.min(250,input.length()); i++) {
+                JSONObject item=input.optJSONObject(i); if(item==null) continue;
+                long ts=item.optLong("ts"); String text=item.optString("text");
+                if (ts<=now || ts>now+61L*86400000 || text.isEmpty()) continue;
+                clean.put(new JSONObject().put("ts",ts).put("text",text.substring(0,Math.min(text.length(),130))));
+            }
+            if (!clean.toString().equals(prefs(c).getString("study","[]"))) {
+                prefs(c).edit().putString("study",clean.toString()).apply();
+                scheduleStudy(c);
+            }
+        } catch (Exception ignored) {}
+    }
+    private static JSONArray studyEvents(Context c) {
+        try { return new JSONArray(prefs(c).getString("study","[]")); }
+        catch(Exception ignored) { return new JSONArray(); }
+    }
+    private static void scheduleStudy(Context c) {
+        AlarmManager alarms=(AlarmManager)c.getSystemService(Context.ALARM_SERVICE);
+        PendingIntent pi=PendingIntent.getBroadcast(c,4,new Intent(c,Reminder.class).setAction(ACTION_STUDY),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+        alarms.cancel(pi);
+        JSONArray list=studyEvents(c); long next=Long.MAX_VALUE;
+        for(int i=0;i<list.length();i++){JSONObject e=list.optJSONObject(i);if(e!=null)next=Math.min(next,e.optLong("ts",Long.MAX_VALUE));}
+        if(next!=Long.MAX_VALUE)alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,Math.max(System.currentTimeMillis()+1000,next),pi);
+    }
+    private static void deliverStudy(Context c) {
+        long now=System.currentTimeMillis(); JSONArray keep=new JSONArray(),list=studyEvents(c);
+        ArrayList<String> due=new ArrayList<>();
+        for(int i=0;i<list.length();i++){
+            JSONObject e=list.optJSONObject(i);if(e==null)continue;
+            long ts=e.optLong("ts");if(ts>now)keep.put(e);else if(ts>=now-86400000L)due.add(e.optString("text"));
+        }
+        prefs(c).edit().putString("study",keep.toString()).apply();
+        scheduleStudy(c);
+        if(due.isEmpty())return;
+        NotificationManager nm=(NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE);
+        if(!nm.areNotificationsEnabled())return;
+        nm.createNotificationChannel(new NotificationChannel(CHANNEL_STUDY,"مواعيد خطة المذاكرة",NotificationManager.IMPORTANCE_DEFAULT));
+        PendingIntent open=PendingIntent.getActivity(c,5,c.getPackageManager().getLaunchIntentForPackage(c.getPackageName()),PendingIntent.FLAG_IMMUTABLE);
+        String message=due.get(0)+(due.size()>1?" · و"+(due.size()-1)+" مواعيد أخرى":"");
+        try {nm.notify(3,new Notification.Builder(c,CHANNEL_STUDY).setSmallIcon(R.drawable.ic_note).setContentTitle("خطة المذاكرة").setContentText(message).setStyle(new Notification.BigTextStyle().bigText(String.join("\n",due))).setContentIntent(open).setAutoCancel(true).build());}catch(SecurityException ignored){}
+    }
+
     // also runs after a reboot or an update, which clear alarms
     @Override public void onReceive(Context c, Intent intent) {
+        if (ACTION_STUDY.equals(intent.getAction())) { deliverStudy(c); return; }
         if (ACTION_UPD.equals(intent.getAction())) {
             scheduleUpdate(c);
             final PendingResult pending = goAsync();
@@ -165,6 +215,7 @@ public class Reminder extends BroadcastReceiver {
         if (ACTION.equals(intent.getAction()) && !MainActivity.visible && !quiet(Calendar.getInstance())) show(c);
         schedule(c);
         scheduleUpdate(c);
+        scheduleStudy(c);
     }
 
     private static void show(Context c) {

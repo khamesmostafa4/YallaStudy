@@ -62,6 +62,7 @@ def main():
             path.write_text(script, encoding="utf-8")
             subprocess.run(["node", "--check", str(path)], check=True)
     subprocess.run(["node", str(ROOT / "scripts/test_stability.js")], check=True)
+    subprocess.run(["node", str(ROOT / "scripts/test_study24.js")], check=True)
     browsers = [shutil.which(name) for name in ("google-chrome", "chromium", "chromium-browser")]
     browser = next((b for b in browsers if b and subprocess.run([b, "--version"],
                          capture_output=True).returncode == 0), None)

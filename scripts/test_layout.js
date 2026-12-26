@@ -47,7 +47,7 @@ async function test() {
   };
   await send('Page.enable');await send('Runtime.enable');
   const seed=()=>{
-    window.Android={aiPost(){},hasSecret(){return true},lock(){},unlock(){},version(){return '0.23.0-preview'},ytGet(){},setReminder(){}};
+    window.Android={aiPost(){},hasSecret(){return true},lock(){},unlock(){},version(){return '0.24.0-preview'},ytGet(){},setReminder(){}};
     window.WebSocket=class{close(){}};
     window.launchStates=[];
     new MutationObserver(records=>{
@@ -60,7 +60,7 @@ async function test() {
       localStorage.setItem('user',JSON.stringify({name:'طالب',f:false}));
       localStorage.setItem('subjects',JSON.stringify([{id:'math',name:'الرياضيات واختبار مادة طويلة للغاية',exam:new Date().toISOString().slice(0,10)}]));
       localStorage.setItem('stats',JSON.stringify({days:{[new Date().toLocaleDateString('en-CA')]:45},count:3}));
-      localStorage.setItem('seenv',JSON.stringify('0.23.0'));
+      localStorage.setItem('seenv',JSON.stringify('0.24.0'));
     }
   };
   await send('Page.addScriptToEvaluateOnNewDocument',{source:'('+seed.toString()+')()'});

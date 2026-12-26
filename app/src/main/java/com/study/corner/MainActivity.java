@@ -326,7 +326,10 @@ public class MainActivity extends Activity {
     }
 
     @JavascriptInterface public boolean pdfHas(String id) {
-        return pdfFile(id, ".pdf").exists();
+        File f = pdfFile(id, ".pdf");
+        if (!f.isFile()) return false;
+        f.setLastModified(System.currentTimeMillis());
+        return true;
     }
 
     @JavascriptInterface public void pdfBegin(String id) {
@@ -342,16 +345,31 @@ public class MainActivity extends Activity {
     }
 
     @JavascriptInterface public void pdfEnd(String id) {
-        pdfFile(id, ".tmp").renameTo(pdfFile(id, ".pdf"));
+        File dst = pdfFile(id, ".pdf");
+        if (!pdfFile(id, ".tmp").renameTo(dst)) throw new IllegalStateException("PDF cache write failed");
+        File[] files = getCacheDir().listFiles(f -> f.isFile() && f.getName().endsWith(".pdf"));
+        if (files != null) {
+            java.util.Arrays.sort(files, java.util.Comparator.comparingLong(File::lastModified));
+            long total = 0; for (File f : files) total += f.length();
+            for (File f : files) {
+                if (total <= 128L * 1024 * 1024) break;
+                if (!f.equals(dst)) { long len=f.length(); if (f.delete()) total-=len; }
+            }
+        }
     }
+
+    @JavascriptInterface public void pdfCancel(String id) { pdfFile(id, ".tmp").delete(); }
+    @JavascriptInterface public void pdfRemove(String id) { pdfCancel(id); pdfFile(id, ".pdf").delete(); }
 
     // Android's own PDF engine draws the page; path is pdf/<id>/<page>?w=<pixels>
     private synchronized WebResourceResponse renderPage(Uri url) {
         try (ParcelFileDescriptor fd = ParcelFileDescriptor.open(pdfFile(url.getPathSegments().get(1), ".pdf"), ParcelFileDescriptor.MODE_READ_ONLY);
              PdfRenderer pdf = new PdfRenderer(fd);
              PdfRenderer.Page page = pdf.openPage(Integer.parseInt(url.getPathSegments().get(2)) - 1)) {
-            int w = Integer.parseInt(url.getQueryParameter("w"));
-            int h = Math.round((float) w * page.getHeight() / page.getWidth());
+            int w = Math.max(32, Math.min(2400, Integer.parseInt(url.getQueryParameter("w"))));
+            int h = Math.max(1, Math.round((float) w * page.getHeight() / page.getWidth()));
+            double scale = Math.min(1, Math.min(4096.0 / h, Math.sqrt(5_000_000.0 / ((double) w * h))));
+            w = Math.max(1, (int)(w*scale)); h = Math.max(1, (int)(h*scale));
             Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
             bmp.eraseColor(Color.WHITE);
             page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
@@ -359,7 +377,7 @@ public class MainActivity extends Activity {
             bmp.compress(Bitmap.CompressFormat.PNG, 100, out);
             bmp.recycle();
             return new WebResourceResponse("image/png", null, new ByteArrayInputStream(out.toByteArray()));
-        } catch (Exception e) {
+        } catch (Exception | OutOfMemoryError e) {
             return new WebResourceResponse("text/plain", "utf-8", null);
         }
     }
@@ -384,6 +402,10 @@ public class MainActivity extends Activity {
         visible = false;
         Reminder.schedule(this);
         super.onPause();
+    }
+
+    @JavascriptInterface public void setStudyReminders(String json) {
+        runOnUiThread(() -> Reminder.setStudyReminders(this, json));
     }
 
     @JavascriptInterface public void setReminder(int hours) {
