@@ -2,18 +2,18 @@
 
 <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" alt="YallaStudy app icon" width="112">
 
-# YallaStudy — يلا نذاكر
+# YallaStudy — Android Study Planner
 
-**Your study companion for Android.**
+**Study planner, focus timer, exam schedule, and learning library for Android.**
 
 Organize your subjects, stay focused, track your progress, and study together — in one Arabic-first workspace.
 
-[![Latest release](https://img.shields.io/github/v/release/khamesmostafa4/Zahraa_Study?style=flat-square&color=2E7D64)](https://github.com/khamesmostafa4/Zahraa_Study/releases/latest)
-[![Build APK](https://github.com/khamesmostafa4/Zahraa_Study/actions/workflows/build.yml/badge.svg)](https://github.com/khamesmostafa4/Zahraa_Study/actions/workflows/build.yml)
+[![Latest release](https://img.shields.io/github/v/release/khamesmostafa4/YallaStudy?style=flat-square&color=2E7D64)](https://github.com/khamesmostafa4/YallaStudy/releases/latest)
+[![Build APK](https://github.com/khamesmostafa4/YallaStudy/actions/workflows/build.yml/badge.svg)](https://github.com/khamesmostafa4/YallaStudy/actions/workflows/build.yml)
 [![Android 13+](https://img.shields.io/badge/Android-13%2B-34A853?style=flat-square&logo=android&logoColor=white)](#requirements)
 [![Java 17](https://img.shields.io/badge/Java-17-ED8B00?style=flat-square)](#technology)
 
-**[Download APK](https://github.com/khamesmostafa4/Zahraa_Study/releases/latest)** · [Features](#features) · [Build locally](#build-locally) · [Report an issue](https://github.com/khamesmostafa4/Zahraa_Study/issues/new/choose)
+**[Download APK](https://github.com/khamesmostafa4/YallaStudy/releases/latest)** · [Features](#features) · [Build locally](#build-locally) · [Report an issue](https://github.com/khamesmostafa4/YallaStudy/issues/new/choose)
 
 </div>
 
@@ -22,12 +22,6 @@ Organize your subjects, stay focused, track your progress, and study together �
 ## Overview
 
 YallaStudy is a personal study planner built for students who want to keep their learning materials, study sessions, goals, and exam dates in one Android app. Its Arabic interface combines a lightweight WebView front end with native Android capabilities.
-
-<div dir="rtl" align="right">
-
-يلا نذاكر هو تطبيق أندرويد لتنظيم المذاكرة: رتّب موادك ومحاضراتك، تابع وقت المذاكرة والتقدم، أضف المهام والامتحانات، وذاكر مع أصحابك من مكان واحد.
-
-</div>
 
 ## Features
 
@@ -45,12 +39,15 @@ Core study management uses local device storage. Online features, including shar
 
 ## Installation
 
-1. Open the [latest GitHub release](https://github.com/khamesmostafa4/Zahraa_Study/releases/latest).
+- **Stable:** [Latest official APK](https://github.com/khamesmostafa4/YallaStudy/releases/latest).
+- **Testing:** [GitHub pre-releases](https://github.com/khamesmostafa4/YallaStudy/releases) are isolated test builds; they can be installed alongside the official app without overwriting its data. Export a backup before testing.
+
+1. Open the [latest GitHub release](https://github.com/khamesmostafa4/YallaStudy/releases/latest).
 2. Download the **yalla-mozakra-VERSION.apk** asset onto your Android device.
 3. Open the APK and follow Android's installation prompts. Review the source before granting installation permission.
 4. Launch **YallaStudy** and set up your profile.
 
-New distribution releases use secure signing-key rotation for Android 13+. Export a backup before migrating an existing installation. The older published APKs remain available in [Releases](https://github.com/khamesmostafa4/Zahraa_Study/releases).
+New distribution releases use secure signing-key rotation for Android 13+. Export a backup before migrating an existing installation. The older published APKs remain available in [Releases](https://github.com/khamesmostafa4/YallaStudy/releases).
 
 ## Technology
 
@@ -65,7 +62,7 @@ New distribution releases use secure signing-key rotation for Android 13+. Expor
 ## Project structure
 
 ```text
-Zahraa_Study/
+YallaStudy/
 ├── app/
 │   ├── build.gradle
 │   └── src/main/
@@ -81,7 +78,7 @@ Zahraa_Study/
 └── settings.gradle
 ```
 
-See [architecture notes](docs/ARCHITECTURE.md) for a deeper technical overview. The repository rename to YallaStudy and signing migration are supported by the [one-time cloud setup](docs/RELEASING.md#recommended-windows-without-android-studio-or-java).
+See [architecture notes](docs/ARCHITECTURE.md) for a deeper technical overview. The signing migration is supported by the [one-time cloud setup](docs/RELEASING.md#recommended-windows-without-android-studio-or-java).
 
 ## Build locally
 
@@ -95,8 +92,8 @@ See [architecture notes](docs/ARCHITECTURE.md) for a deeper technical overview. 
 ### Quick start
 
 ```bash
-git clone https://github.com/khamesmostafa4/Zahraa_Study.git
-cd Zahraa_Study
+git clone https://github.com/khamesmostafa4/YallaStudy.git
+cd YallaStudy
 bash scripts/fetch-pdfjs.sh
 python3 scripts/check_project.py
 gradle assembleDebug
@@ -116,7 +113,7 @@ Development APKs use the standard debug signing key and are not intended for upd
 
 GitHub Actions validates the source, fetches PDF.js, builds the APK, and uploads a debug artifact for development. New Android 13+ distribution APKs are signed with the rotated key only, and published automatically once the maintainer has configured the new signing secrets and verified an in-place migration on a device. No existing release is overwritten.
 
-- [Build runs & artifacts](https://github.com/khamesmostafa4/Zahraa_Study/actions)
+- [Build runs & artifacts](https://github.com/khamesmostafa4/YallaStudy/actions)
 - [Release guide](docs/RELEASING.md)
 - [Contribution guide](CONTRIBUTING.md)
 - [Security guidance](SECURITY.md)

@@ -2,7 +2,7 @@
 
 ## Development builds
 
-Development debug builds support Android 8.0 (API 26) and newer, and use the standard debug key. They are not for updating a published installation. Debug builds use the distinct application ID `com.study.corner.preview` and appear as **YallaStudy Test**. They can be installed alongside the official app.
+Development debug builds support Android 8.0 (API 26) and newer, and use the standard debug key. They are not for updating a published installation.
 
 ```bash
 python3 scripts/check_project.py
@@ -34,7 +34,7 @@ Restart PowerShell after installation, then:
 gh auth login
 py -m pip install cryptography
 $script = "$env:USERPROFILE\Downloads\setup_signing_cloud.py"
-Invoke-WebRequest "https://raw.githubusercontent.com/khamesmostafa4/Zahraa_Study/main/scripts/setup_signing_cloud.py" -OutFile $script
+Invoke-WebRequest "https://raw.githubusercontent.com/khamesmostafa4/YallaStudy/main/scripts/setup_signing_cloud.py" -OutFile $script
 py $script
 ```
 
@@ -46,7 +46,7 @@ It generates the encrypted new keystore on your computer and stores it using Git
 
 If you already have JDK 17, Git, and Android SDK Build Tools 34+ installed, clone the repository and run `python scripts/setup_signing_rotation.py`.
 
-The script verifies the old signing certificate against the actual last release, creates a new encrypted keystore and lineage, and uploads only the following credentials to [GitHub Actions Secrets](https://github.com/khamesmostafa4/Zahraa_Study/settings/secrets/actions) after your confirmation:
+The script verifies the old signing certificate against the actual last release, creates a new encrypted keystore and lineage, and uploads only the following credentials to [GitHub Actions Secrets](https://github.com/khamesmostafa4/YallaStudy/settings/secrets/actions) after your confirmation:
 
 | Setting | Purpose |
 | --- | --- |
@@ -66,7 +66,7 @@ Save the local `YallaStudy-signing-backup` folder somewhere secure and keep the 
    ```bash
    gh workflow run build.yml --repo khamesmostafa4/YallaStudy --ref main -f mode=preview
    ```
-3. Open the [Actions runs](https://github.com/khamesmostafa4/Zahraa_Study/actions), download the `migration-preview-signed-apk` artifact, and extract the APK.
+3. Open the [Actions runs](https://github.com/khamesmostafa4/YallaStudy/actions), download the `migration-preview-signed-apk` artifact, and extract the APK.
 4. On an Android 13+ device that has the previous official release installed, **install the preview APK over the existing app without uninstalling it**. Alternatively, use `adb install -r path/to/preview.apk`. If Android rejects the update, stop; do not uninstall or grant publishing approval.
 5. Confirm that existing study files/settings survived, the app opens normally, and the update mechanism still works. Backups are precautionary, not a substitute for testing.
 6. Once the device migration is confirmed, enable automatic distribution and publish the tested version:
@@ -76,18 +76,14 @@ Save the local `YallaStudy-signing-backup` folder somewhere secure and keep the 
    gh workflow run build.yml --repo khamesmostafa4/YallaStudy --ref main -f mode=publish
    ```
 
-## Automatic test pre-releases
-
-Successful pushes to versioned branches (`feature/v*` and `release/v*`) automatically publish the isolated debug APK in [Releases](https://github.com/khamesmostafa4/YallaStudy/releases) under a unique tag such as `v0.22.0-preview.62`. When main builds successfully but has no official release for that version, the same workflow publishes a test pre-release. The release job verifies the APK package ID and signature. Pull request runs only build and test.
-
-Pre-releases are never marked Latest, and the production app's latest-release check does not select them. The official release process and signing-rotation approval still apply. GitHub-hosted runners may use different debug signing keys across builds. Export a backup from YallaStudy Test before replacing a test build if Android rejects its signature. Never uninstall the official app to install a test build.
-
 ## Subsequent releases
+
+All GitHub release titles and descriptions must be written in English. Add structured, version-specific notes to `release-notes/vX.Y.Z.md`. The build rejects missing or Arabic release notes. Keep localized in-app news and the Arabic interface separate from GitHub metadata. See [Release notes and lifecycle](releases.md).
 
 1. Increase `versionCode` and `versionName` in `app/build.gradle`.
 2. Match `APP_VERSION` in `app/src/main/assets/index.html`.
 3. Merge changes to main after validation. The workflow runs source checks, builds a debug APK, verifies a disposable signing-key rotation, builds an Android 13+ distribution APK, signs with the new key, verifies its certificate and creates a new release.
-4. Existing release tags are never silently overwritten. [GitHub Releases](https://github.com/khamesmostafa4/Zahraa_Study/releases).
+4. Existing release tags are never silently overwritten. [GitHub Releases](https://github.com/khamesmostafa4/YallaStudy/releases).
 
 Without all rotation secrets and migration approval, the workflow only builds and tests, without publishing. New releases do not need the old private key.
 

@@ -1,6 +1,6 @@
 import unittest
-from release_notes import app_news, build_notes, release_content, MARKER
-from release_maintenance import planned_archives, preserved_notes, retained_preview_notes, preview
+from release_notes import ARABIC, build_notes, release_content, MARKER
+from release_maintenance import archive_patch, planned_archives, preserved_notes, retained_preview_notes, preview, reviewed_translation
 
 
 def item(tag, pre=False, draft=False, assets=None, body=''):
@@ -10,16 +10,21 @@ def item(tag, pre=False, draft=False, assets=None, body=''):
 
 class ReleaseTests(unittest.TestCase):
     def test_notes_for_current_and_previous(self):
-        self.assertIn('0.24.0', app_news())
         p = build_notes('0.24.0','preview',repo='owner/repo',run_id='42')
-        self.assertIn('أقرب امتحان', p)
-        self.assertIn('مستقلة', p)
+        self.assertIn('nearest upcoming exam', p)
+        self.assertIn('standalone test APK', p)
         self.assertIn('actions/runs/42',p)
-        self.assertIn('فلاش كاردز',p)
-        self.assertIn('أوضاع',release_content('0.23.0'))
+        self.assertIsNone(ARABIC.search(p))
+        self.assertIn('flashcards',p)
+        self.assertIn('appearance modes',release_content('0.23.0'))
         self.assertNotIn('com.study.corner.preview',build_notes('0.24.0','official'))
         with self.assertRaises(ValueError):
             release_content('99.99.99')
+
+    def test_unreviewed_localized_notes_are_not_overwritten(self):
+        old = item('v0.23.0', body='\u0646\u0633\u062e\u0629 changed')
+        with self.assertRaises(ValueError):
+            reviewed_translation(old)
 
     def test_archive_scope(self):
         releases = [item('v0.23.0',assets=['app.apk']),
