@@ -8,6 +8,26 @@ const Study24=(()=>{
   const matches=(query,...values)=>normalize(query).split(/\s+/).filter(Boolean).every(q=>values.some(v=>normalize(v).includes(q)));
   const examList=s=>[...(validDate(s.exam)?[{id:'main',title:'الامتحان',date:s.exam}]:[]),...(Array.isArray(s.exams)?s.exams.filter(e=>e&&validDate(e.date)):[])].sort((a,b)=>a.date.localeCompare(b.date));
   const nextExam=(s,today)=>examList(s).find(e=>e.date>=today);
+  // Reserve one revision and one practice exam for every dated exam.
+  // The stable key includes the date, so rescheduling an exam creates a new
+  // proposed pair without disturbing historical completed work.
+  function examPrepUnits(subjects,{today,minutes=120,work=25,existing=[],horizon=60}){
+    const result=[],seen=new Set(existing.filter(t=>t.key&&(t.done||!t.auto)).map(t=>t.key));
+    const through=shift(today,horizon);
+    for(const s of subjects.filter(s=>!s.archived))for(const e of examList(s)){
+      if(e.date<today||e.date>through)continue;
+      const key='exam:'+s.id+':'+String(e.id||e.title)+':'+e.date;
+      const deadline=e.date>today?shift(e.date,-1):today, priority=3;
+      for(const [kind,offset,label,max] of [['exam-review',2,'مراجعة شاملة',60],['exam-mock',1,'امتحان تدريبي بالذكاء الاصطناعي',45]]){
+        const k=key+':'+kind;if(seen.has(k))continue;seen.add(k);
+        const target=shift(e.date,-offset),preferred=target<today?today:target;
+        result.push({key:k,prepKey:key,kind,sid:s.id,subjectName:s.name,examId:e.id,examDate:e.date,examTitle:e.title||'امتحان',
+          text:label+' · '+s.name+' · '+(e.title||'امتحان'),target:preferred,originalTarget:target,deadline,priority,
+          minutes:Math.min(clamp(minutes,15,720,120),clamp(work,15,max,25)),order:kind==='exam-review'?0:1});
+      }
+    }
+    return result;
+  }
   // Earliest deadlines first, high priority breaks ties. Every unit consumes time
   // only once; never allocate a day past its deadline or over the capacity.
   function makePlan(units,{today,minutes,days,existing=[],horizon=60}){
@@ -17,17 +37,25 @@ const Study24=(()=>{
       used.set(d,(used.get(d)||0)+clamp(t.minutes,1,720,25));
     }
     const scheduled=[],unscheduled=[],seen=new Set();
-    const sorted=units.slice().sort((a,b)=>a.deadline.localeCompare(b.deadline)||b.priority-a.priority||String(a.sid).localeCompare(String(b.sid))||(a.order||0)-(b.order||0));
-    for(const unit of sorted){
+    const cmp=(a,b)=>a.deadline.localeCompare(b.deadline)||b.priority-a.priority||String(a.sid).localeCompare(String(b.sid))||(a.order||0)-(b.order||0);
+    const prep=units.filter(u=>u.kind==='exam-review'||u.kind==='exam-mock')
+      .sort((a,b)=>a.examDate.localeCompare(b.examDate)||String(a.prepKey).localeCompare(String(b.prepKey))||a.order-b.order);
+    const regular=units.filter(u=>u.kind!=='exam-review'&&u.kind!=='exam-mock').sort(cmp);
+    const dates=Array.from({length:horizon},(_,i)=>shift(today,i));
+    const reviewDates=new Map(existing.filter(t=>t.kind==='exam-review'&&(t.done||!t.auto)&&validDate(t.date)).map(t=>[t.prepKey,t.date]));
+    for(const unit of [...prep,...regular]){
       if(seen.has(unit.key))continue;seen.add(unit.key);
-      const min=clamp(unit.minutes,1,720,25);let slot=null;
-      for(let i=0;i<horizon;i++){
-        const d=shift(today,i);
-        if(d>unit.deadline)break;
-        if(!allowed.has(new Date(d+'T12:00:00').getDay()))continue;
-        if((used.get(d)||0)+min<=capacity){slot=d;break}
+      const min=clamp(unit.minutes,1,720,25);
+      let candidates=dates.filter(d=>d<=unit.deadline&&allowed.has(new Date(d+'T12:00:00').getDay()));
+      if(unit.target){
+        // Prefer the intended day, then a nearby earlier day; use a later
+        // day only if necessary, and never past the exam deadline.
+        const past=candidates.filter(d=>d<=unit.target).reverse(),later=candidates.filter(d=>d>unit.target);
+        candidates=[...past,...later];
+        if(unit.kind==='exam-mock'&&reviewDates.has(unit.prepKey))candidates=candidates.filter(d=>d>=reviewDates.get(unit.prepKey));
       }
-      if(slot){used.set(slot,(used.get(slot)||0)+min);scheduled.push({...unit,date:slot,minutes:min})}
+      const slot=candidates.find(d=>(used.get(d)||0)+min<=capacity);
+      if(slot){used.set(slot,(used.get(slot)||0)+min);scheduled.push({...unit,date:slot,minutes:min});if(unit.kind==='exam-review')reviewDates.set(unit.prepKey,slot)}
       else unscheduled.push(unit);
     }
     return {scheduled,unscheduled,used};
@@ -91,6 +119,10 @@ const Study24=(()=>{
       const n=json(incoming,'notes',{}),r=json(incoming,'revs',{}),p=json(incoming,'pos',{});
       for(const id of allowedIds){if(n[id])notes[id]=union(notes[id],n[id]);if(r[id]&&!revs[id])revs[id]=r[id];if(p[id]&&!pos[id])pos[id]=p[id]}
       write('notes',notes);write('revs',revs);write('pos',pos);
+      const saved=json(current,'study24mocks',[]),incomingMocks=json(incoming,'study24mocks',[]);
+      const merged=union(saved,incomingMocks);
+      const byId=new Map((Array.isArray(incomingMocks)?incomingMocks:[]).map(x=>[x?.id,x]));
+      write('study24mocks',merged.map(x=>({...x,attempts:union(x.attempts,byId.get(x.id)?.attempts)})));
     }
     if(choices.stats){
       const a=json(current,'stats',{days:{},count:0}),b=json(incoming,'stats',{days:{},count:0});
@@ -101,6 +133,6 @@ const Study24=(()=>{
     }
     return next;
   }
-  return {clamp,date,validDate,shift,normalize,matches,examList,nextExam,makePlan,taskDate,tasksFor,cardKey,rateCard,allCards,dueCards,lines,decodeBlob,mergePrefs};
+  return {clamp,date,validDate,shift,normalize,matches,examList,nextExam,examPrepUnits,makePlan,taskDate,tasksFor,cardKey,rateCard,allCards,dueCards,lines,decodeBlob,mergePrefs};
 })();
 if(typeof module!=='undefined')module.exports=Study24;

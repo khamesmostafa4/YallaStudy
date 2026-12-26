@@ -47,7 +47,14 @@ async function test() {
   };
   await send('Page.enable');await send('Runtime.enable');
   const seed=()=>{
-    window.Android={aiPost(){},hasSecret(){return true},lock(){},unlock(){},version(){return '0.24.0-preview'},ytGet(){},setReminder(){}};
+    window.mockRequests=[];
+    window.Android={aiPost(provider,key,model,json,rid){
+      window.mockRequests.push(JSON.parse(json));
+      const questions=Array.from({length:10},(_,i)=>({q:'Practice '+(i+1),options:['Correct','Wrong 1','Wrong 2','Wrong 3'],answer:0,why:'Explanation'}));
+      const txt=JSON.stringify({questions});
+      const answer=provider==='gemini'?{candidates:[{content:{parts:[{text:txt}]}}]}:{choices:[{message:{content:txt}}]};
+      setTimeout(()=>window.__aiDone(rid,200,JSON.stringify(answer)),20);
+    },hasSecret(){return true},lock(){},unlock(){},version(){return '0.24.0-preview'},ytGet(){},setReminder(){}};
     window.WebSocket=class{close(){}};
     window.launchStates=[];
     new MutationObserver(records=>{
@@ -58,7 +65,7 @@ async function test() {
     if(!localStorage.getItem('user')){
       localStorage.setItem('look',JSON.stringify({theme:'light',pal:'green',lite:0}));
       localStorage.setItem('user',JSON.stringify({name:'طالب',f:false}));
-      localStorage.setItem('subjects',JSON.stringify([{id:'math',name:'الرياضيات واختبار مادة طويلة للغاية',exam:new Date().toISOString().slice(0,10)}]));
+      localStorage.setItem('subjects',JSON.stringify([{id:'math',name:'الرياضيات واختبار مادة طويلة للغاية',exam:(()=>{const d=new Date();d.setDate(d.getDate()+2);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')})()}]));
       localStorage.setItem('stats',JSON.stringify({days:{[new Date().toLocaleDateString('en-CA')]:45},count:3}));
       localStorage.setItem('seenv',JSON.stringify('0.24.0'));
     }
@@ -144,6 +151,44 @@ async function test() {
   await run("document.getElementById('tasktext').value='راجع المحاضرة';true");await click('#taskadd');
   assert(await run("JSON.parse(localStorage.getItem('tasks')).some(t=>t.text==='راجع المحاضرة')"));
   await click('#tasks input');assert(await run("JSON.parse(localStorage.getItem('tasks'))[0].done"));
+  // Upload a study text through the actual library, then verify the proposed
+  // exam review and AI practice task. The provider is mocked: no network/key.
+  await click('[data-t="subjects"]');
+  await click('#files .subject .lecp summary');await sleep(80);
+  await run(`(() => {
+    const input=document.getElementById('file'),upload=[...document.querySelectorAll('#files .subject .lecp button')].find(b=>b.textContent.includes('محاضرة للمادة'));
+    input.click=()=>{};upload.click();delete input.click;
+    const dt=new DataTransfer();dt.items.add(new File(['Derivative: the rate of change.'], 'calculus.txt',{type:'text/plain'}));
+    input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));return true;
+  })()`);
+  for(let i=0;i<50;i++){if(await run("document.getElementById('files').textContent.includes('calculus')"))break;await sleep(100)}
+  assert(await run("document.getElementById('files').textContent.includes('calculus')"));
+  await click('[data-t="planner"]');await click('#smartplan summary');
+  await click('#planbuild');
+  assert(await run("document.getElementById('planpreview').textContent.includes('مراجعة شاملة') && document.getElementById('planpreview').textContent.includes('امتحان تدريبي')"));
+  assert.equal(await run('window.mockRequests.length'),0,'AI request should not happen when planning');
+  await click('#planapply');
+  const date=await run(`(() => {const ts=JSON.parse(localStorage.getItem('tasks'));const review=ts.find(t=>t.kind==='exam-review'),mock=ts.find(t=>t.kind==='exam-mock');return {review:review.date,mock:mock.date,exam:mock.examDate,manual:ts.some(t=>t.text==='راجع المحاضرة'&&t.done)}})()`);
+  assert(date.manual);assert(date.review<date.mock&&date.mock<date.exam);
+  await run(`document.getElementById('caldate').value=${JSON.stringify(date.review)};document.getElementById('caldate').dispatchEvent(new Event('change'));true`);
+  await run("[...document.querySelectorAll('#tasks button')].find(b=>b.textContent==='راجع المادة').click();true");
+  assert(await visible('#quiz'));assert(await run("document.getElementById('qbody').textContent.includes('calculus')"));await click('#qclose');
+  await run(`document.getElementById('caldate').value=${JSON.stringify(date.mock)};document.getElementById('caldate').dispatchEvent(new Event('change'));true`);
+  await run("[...document.querySelectorAll('#tasks button')].find(b=>b.textContent==='حل امتحان').click();true");
+  assert(await visible('#mockgenerate'));await run("document.getElementById('mockcount').value='10';true");await click('#mockgenerate');
+  for(let i=0;i<50;i++){if(await run("!!document.querySelector('#qbody .qq')"))break;await sleep(100)}
+  assert.equal(await run('window.mockRequests.length'),1);
+  assert(await run("JSON.stringify(window.mockRequests[0]).includes('Derivative')"));
+  for(let i=0;i<10;i++){
+    await run("[...document.querySelectorAll('#qbody .opt')].find(b=>b.textContent==='Correct').click();true");
+    assert(await run("!document.querySelector('#qbody .why')"),'Answers disclosed before submission');
+    await click('#qbody .join button:last-child');
+  }
+  assert(await run("document.querySelector('#qbody .score').textContent==='10 / 10'"));
+  assert(await run("JSON.parse(localStorage.getItem('study24mocks'))[0].attempts[0].score===10 && JSON.parse(localStorage.getItem('tasks')).find(t=>t.kind==='exam-mock').done"));
+  await click('#qclose');
+  console.log('PASS: exam review and mock tasks, opt-in generation using selected material, score only after submission, saved results');
+
   await click('[data-t="home"]');await click('#free');assert(await visible('#focus'));assert(!(await visible('#home')));
   await click('#stopbtn');await click('#cbtns button:nth-child(2)');assert(await visible('#home'));
   assert(await run("document.getElementById('storageWarning').hidden"));
