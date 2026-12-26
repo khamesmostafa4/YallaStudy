@@ -65,6 +65,9 @@ def main():
             subprocess.run(["node", "--check", str(path)], check=True)
     subprocess.run(["node", str(ROOT / "scripts/test_stability.js")], check=True)
     subprocess.run(["node", str(ROOT / "scripts/test_study24.js")], check=True)
+    for name in ("assistant25.js", "assistant25-view.js"):
+        subprocess.run(["node", "--check", str(ASSETS / name)], check=True)
+    subprocess.run(["node", str(ROOT / "scripts/test_assistant25.js")], check=True)
     subprocess.run(["python3", str(ROOT / "scripts/test_release_notes.py")], check=True)
     browsers = [shutil.which(name) for name in ("google-chrome", "chromium", "chromium-browser")]
     browser = next((b for b in browsers if b and subprocess.run([b, "--version"],

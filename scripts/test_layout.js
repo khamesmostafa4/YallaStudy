@@ -48,13 +48,20 @@ async function test() {
   await send('Page.enable');await send('Runtime.enable');
   const seed=()=>{
     window.mockRequests=[];
+    window.mockStreams=[];window.mockCancelled=[];window.backupRaw='';
     window.Android={aiPost(provider,key,model,json,rid){
       window.mockRequests.push(JSON.parse(json));
       const questions=Array.from({length:10},(_,i)=>({q:'Practice '+(i+1),options:['Correct','Wrong 1','Wrong 2','Wrong 3'],answer:0,why:'Explanation'}));
       const txt=JSON.stringify({questions});
       const answer=provider==='gemini'?{candidates:[{content:{parts:[{text:txt}]}}]}:{choices:[{message:{content:txt}}]};
       setTimeout(()=>window.__aiDone(rid,200,JSON.stringify(answer)),20);
-    },hasSecret(){return true},lock(){},unlock(){},version(){return '0.24.0-preview'},ytGet(){},setReminder(){}};
+    },aiStream(provider,model,json,rid){
+      window.mockStreams.push({provider,model,body:JSON.parse(json),rid});
+      const reply='Derivative explanation [S1]\n\n| Step | Result |\n|---|---|\n| 1 | 2 |\n\n'+String.fromCharCode(96).repeat(3)+'yallastudy-action\n'+JSON.stringify({type:'tasks',sid:'math',items:[{text:'Assistant reviewed task',date:new Date().toISOString().slice(0,10),minutes:25}]})+'\n'+String.fromCharCode(96).repeat(3);
+      const chunk=provider==='gemini'?{candidates:[{content:{parts:[{text:reply}]},finishReason:'STOP'}],usageMetadata:{promptTokenCount:20,candidatesTokenCount:10,totalTokenCount:30}}:{choices:[{delta:{content:reply},finish_reason:'stop'}],usage:{prompt_tokens:20,completion_tokens:10,total_tokens:30}};
+      setTimeout(()=>{if(!window.mockCancelled.includes(rid)){window.__aiChunk(rid,JSON.stringify(chunk));window.__aiDone(rid,200,'{}')}},650);
+    },aiCancel(rid){window.mockCancelled.push(rid)},saveBegin(){window.backupRaw=''},saveChunk(data){window.backupRaw+=atob(data)},saveEnd(){window.__saved(true)},hasSecret(){return true},lock(){},unlock(){},version(){return '0.25.0-preview'},ytGet(){},setReminder(){}};
+
     window.WebSocket=class{close(){}};
     window.launchStates=[];
     new MutationObserver(records=>{
@@ -67,7 +74,9 @@ async function test() {
       localStorage.setItem('user',JSON.stringify({name:'طالب',f:false}));
       localStorage.setItem('subjects',JSON.stringify([{id:'math',name:'الرياضيات واختبار مادة طويلة للغاية',exam:(()=>{const d=new Date();d.setDate(d.getDate()+2);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')})(),exams:[{id:'final',title:'فاينل',date:(()=>{const d=new Date();d.setDate(d.getDate()+10);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')})()}]}]));
       localStorage.setItem('stats',JSON.stringify({days:{[new Date().toLocaleDateString('en-CA')]:45},count:3}));
-      localStorage.setItem('seenv',JSON.stringify('0.24.0'));
+      localStorage.setItem('seenv',JSON.stringify('0.25.0'));
+      localStorage.setItem('chats',JSON.stringify(Array.from({length:52},(_,i)=>({id:'legacy-'+i,title:'Legacy '+i,ts:Date.now()-i,msgs:Array.from({length:i===0?65:1},(_,j)=>({role:j%2?'ai':'user',text:'Old message '+j,fn:[]}))}))));
+      localStorage.setItem('chatcur',JSON.stringify('legacy-0'));
     }
   };
   await send('Page.addScriptToEvaluateOnNewDocument',{source:'('+seed.toString()+')()'});
@@ -219,6 +228,40 @@ async function test() {
   console.log('PASS: exam date sorting in library, undated subjects last, sort preference saved');
 
 
+  // Assistant: migrate complete legacy history, local retrieval, streamed reply,
+  // user-confirmed actions, cancellation and independent provider snapshot.
+  await click('[data-t="chat"]');
+  assert(await run("!localStorage.getItem('chats') && document.getElementById('aimsgs').textContent.includes('رسائل أقدم')"));
+  await run("[...document.querySelectorAll('#aimsgs button')].find(b=>b.textContent.includes('رسائل أقدم')).click();true");
+  assert(await run("document.getElementById('aimsgs').textContent.includes('Old message 0')"));
+  await click('#aihistbtn');assert.equal(await run("document.querySelectorAll('#aihistlist .aihistrow').length"),52);
+  await click('#aihistclose');await click('#aiclear');await sleep(200);
+  await run("document.getElementById('aisubject').value='math';document.getElementById('aisubject').dispatchEvent(new Event('change'));document.getElementById('aitext').value='Explain Derivative';true");
+  await click('#aisend');
+  for(let i=0;i<60;i++){if(await run('window.mockStreams.length===1'))break;await sleep(100)}
+  assert(await run("window.mockStreams.length===1 && JSON.stringify(window.mockStreams[0].body).includes('Derivative: the rate of change.')"));
+  assert(await run("!JSON.stringify(window.mockStreams[0].body).includes('اسم المستخدم')"),'Profile name was transmitted');
+  assert(await run("!JSON.parse(localStorage.getItem('tasks')).some(t=>t.text==='Assistant reviewed task')"),'Action applied without confirmation');
+  // Change provider before the original stream completes; old response must still parse.
+  await click('#aiset');await run("document.getElementById('aiprov').value='openai';document.getElementById('aiprov').dispatchEvent(new Event('change'));true");await click('#aisave');
+  for(let i=0;i<60;i++){if(await run("!!document.querySelector('#aimsgs .assistant-action')"))break;await sleep(100)}
+  assert(await run("document.getElementById('aimsgs').textContent.includes('Derivative explanation')&&!!document.querySelector('#aimsgs table')"),'Stream or Markdown render failed');
+  assert(await run("!!document.querySelector('#aimsgs .source-links button')"),'Citation source not shown');
+  assert(await run("!JSON.parse(localStorage.getItem('tasks')).some(t=>t.text==='Assistant reviewed task')"));
+  await click('#aimsgs .assistant-action button');
+  for(let i=0;i<40;i++){if(await run("JSON.parse(localStorage.getItem('tasks')).some(t=>t.text==='Assistant reviewed task')"))break;await sleep(100)}
+  assert(await run("JSON.parse(localStorage.getItem('tasks')).filter(t=>t.text==='Assistant reviewed task').length===1"));
+  await run("document.getElementById('aitext').value='Stop this response';true");await click('#aisend');
+  for(let i=0;i<50;i++){if(await run('window.mockStreams.length===2'))break;await sleep(50)}
+  assert(await run("window.mockStreams[1].provider==='openai'"));
+  await click('#aistop');await sleep(180);assert(await run("window.mockCancelled.length===1 && document.getElementById('aimsgs').textContent.includes('اتوقف الرد')"));
+  // Backup contains durable records, including migrated historical messages.
+  await click('#bksave');
+  for(let i=0;i<60;i++){if(await run("window.backupRaw.includes('assistant25-chat-legacy-0') && !document.getElementById('bksave').disabled"))break;await sleep(100)}
+  assert(await run("JSON.parse(new TextDecoder().decode(Uint8Array.from(window.backupRaw.split(String.fromCharCode(10))[0],c=>c.charCodeAt(0)))).v===2"));
+  assert(await run("window.backupRaw.includes('assistant25-chat-legacy-0') && window.backupRaw.includes('Old message 64')"));
+  console.log('PASS: assistant legacy migration, local context, streaming, provider snapshot, Markdown, validated confirmation, cancellation, backup');
+
   await click('[data-t="home"]');await click('#free');assert(await visible('#focus'));assert(!(await visible('#home')));
   await click('#stopbtn');await click('#cbtns button:nth-child(2)');assert(await visible('#home'));
   assert(await run("document.getElementById('storageWarning').hidden"));
@@ -246,6 +289,7 @@ async function test() {
   assert(await run("window.launchStates.length===0 && document.getElementById('appLaunch').hidden"),'Reduced-motion launch should have no exit delay');
   assert(await run("JSON.parse(localStorage.getItem('subjects')).some(s=>s.name==='برمجة') && JSON.parse(localStorage.getItem('tasks'))[0].done"),'Data lost on relaunch');
   assert(await run("document.getElementById('libsort').value==='exam'"),'Sort preference lost on relaunch');
+  await click('[data-t=chat]');assert(await run("document.getElementById('aimsgs').textContent.includes('Derivative explanation')"),'Assistant history lost on relaunch');
   assert.deepEqual(errors,[]);
   console.log('PASS: browser boot, 5 tabs, RTL layouts at 320/390/768px in light/dark, subject and task persistence, timer and settings.');
   console.log('PASS: launch fade, rapid tab changes, RTL indicator drag/cancel, immediate details close, lite and OS reduced motion, relaunch data integrity.');
