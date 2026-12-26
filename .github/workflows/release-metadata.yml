@@ -1,0 +1,24 @@
+name: Maintain release metadata
+
+on:
+  push:
+    branches: [ops/release-metadata]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-metadata-maintenance
+  cancel-in-progress: false
+
+jobs:
+  maintenance:
+    name: Verify and organize release metadata
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply release metadata changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release_maintenance.py --repo "$GITHUB_REPOSITORY" --apply

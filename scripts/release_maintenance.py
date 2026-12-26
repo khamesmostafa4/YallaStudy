@@ -49,9 +49,13 @@ def planned_archives(releases):
     return result
 
 
+def history_rows():
+    return json.loads((Path(__file__).resolve().parents[1] / "release-notes/history.en.json").read_text(encoding="utf-8"))
+
+
 def reviewed_translation(r):
     """Translate only an exact, reviewed historical body; never overwrite unknown text."""
-    history = json.loads((Path(__file__).resolve().parents[1] / "release-notes/history.en.json").read_text(encoding="utf-8"))
+    history = history_rows()
     old = r.get("body") or ""
     if not ARABIC.search(old + (r.get("name") or "")):
         return None
@@ -131,9 +135,32 @@ def show_list(label, releases):
         print(f"  {'PREVIEW' if r.get('prerelease') else 'OFFICIAL'} {r['tag_name']} | {r.get('name', '')!r} | {len(r.get('assets', []))} assets", flush=True)
 
 
+def draft_tag_repair(repo, r):
+    """Reassociate an archived draft with its verified existing tag, never create/delete tags."""
+    tag = r.get("tag_name", "")
+    if not (r.get("draft") and tag.startswith("untagged-") and ARCHIVE_MARKER in (r.get("body") or "")):
+        return None
+    match = re.fullmatch(r"Archived · (v\d+\.\d+\.\d+-preview\.\d+)", r.get("name") or "")
+    if not match:
+        return None
+    expected = match[1]
+    historical = history_rows().get(expected)
+    if not historical or historical.get("release_id") != r["id"] or set(historical.get("asset_ids", [])) != {a["id"] for a in r.get("assets", [])}:
+        return None
+    ref = call_gh([f"repos/{repo}/git/ref/tags/{expected}"])
+    if ref.get("ref") != f"refs/tags/{expected}":
+        raise ValueError(f"Existing tag could not be verified: {expected}")
+    return {"tag_name": expected, "draft": True, "prerelease": True, "make_latest": "false"}
+
+
 def apply_patch(repo, r, patch):
+    # GitHub can reset a draft to an internal untagged reference if the tag
+    # is omitted from a draft metadata update. Explicitly retain the tag.
+    expected_tag = patch.get("tag_name", r["tag_name"])
+    if r.get("draft") or patch.get("draft"):
+        patch = {**patch, "tag_name": expected_tag}
     changed = call_gh(["--method", "PATCH", f"repos/{repo}/releases/{int(r['id'])}"], patch)
-    assert changed["tag_name"] == r["tag_name"], "Tag unexpectedly changed"
+    assert changed["tag_name"] == expected_tag, "Tag unexpectedly changed"
     assert {a["id"] for a in changed.get("assets", [])} == {a["id"] for a in r.get("assets", [])}, "Asset set unexpectedly changed"
     return changed
 
@@ -159,7 +186,7 @@ def main():
         if r["id"] in archive_ids:
             continue
         try:
-            patch = (reviewed_translation(r) if r.get("draft") and ARCHIVE_MARKER in (r.get("body") or "")
+            patch = (draft_tag_repair(args.repo, r) or reviewed_translation(r) if r.get("draft") and ARCHIVE_MARKER in (r.get("body") or "")
                      else preserved_notes(r) or retained_preview_notes(r))
         except ValueError as error:
             failures.append(r["tag_name"])
