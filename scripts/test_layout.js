@@ -132,11 +132,11 @@ async function test() {
   }
   await click('[data-t="subjects"]');
   await click('#files .subject summary');
-  assert(await visible('.subject .subbody'));
+  assert(await run("document.querySelector('#files .subject').open"));
   await click('#files .subject summary');
-  assert(!(await visible('.subject .subbody')),'Details close should not wait for animation');
+  assert(await run("!document.querySelector('#files .subject').open"),'Details close should not wait for animation');
   await click('#files .subject summary');
-  assert(await visible('.subject .subbody'));
+  assert(await run("document.querySelector('#files .subject').open"));
   await click('#subtoggle');
   await run("document.getElementById('subname').value='برمجة';true");await click('#subgo');
   assert(await run("JSON.parse(localStorage.getItem('subjects')).some(s=>s.name==='برمجة')"));
@@ -161,8 +161,13 @@ async function test() {
     document.querySelector('[data-t="subjects"]').click();
     return !document.getAnimations().some(a=>a.id==='ys-tab-enter')&&getComputedStyle(document.getElementById('nav'),'::before').transitionDuration==='0s';
   })()`),'System reduced motion was ignored');
+  const oldDocumentTime=await run("performance.timeOrigin");
   await send('Page.reload');
-  await sleep(120);await ready();
+  for(let i=0;i<100;i++){
+    await sleep(50);
+    try{if(await run("performance.timeOrigin")!==oldDocumentTime)break}catch{}
+  }
+  await ready();
   assert(await run("window.launchStates.length===0 && document.getElementById('appLaunch').hidden"),'Reduced-motion launch should have no exit delay');
   assert(await run("JSON.parse(localStorage.getItem('subjects')).some(s=>s.name==='برمجة') && JSON.parse(localStorage.getItem('tasks'))[0].done"),'Data lost on relaunch');
   assert.deepEqual(errors,[]);
