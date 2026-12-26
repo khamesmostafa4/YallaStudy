@@ -1,0 +1,179 @@
+// Browser-level regression test using the installed Chrome DevTools protocol.
+// No external test dependencies, credentials, or real room/API connections.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+const {spawn} = require('node:child_process');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const assets = path.resolve(__dirname, '../app/src/main/assets');
+const chrome = process.argv[2];
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ys-ui-'));
+const server = http.createServer((req,res) => {
+  const name = req.url === '/' ? 'index.html' : req.url.slice(1);
+  if (!/^[a-z0-9.-]+$/.test(name)) { res.writeHead(404).end(); return; }
+  const file = path.join(assets,name);
+  if (!fs.existsSync(file)) { res.writeHead(404).end(); return; }
+  res.setHeader('Content-Type',name.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');
+  res.end(fs.readFileSync(file));
+});
+let proc, ws;
+async function test() {
+  await new Promise(r => server.listen(0,'127.0.0.1',r));
+  proc=spawn(chrome,['--headless=new','--no-sandbox','--disable-dev-shm-usage','--no-first-run','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],{stdio:'ignore'});
+  let port;
+  for(let i=0;i<160;i++){
+    const f=path.join(profile,'DevToolsActivePort');
+    if(fs.existsSync(f)){port=fs.readFileSync(f,'utf8').split('\n')[0];break}
+    if(proc.exitCode!==null)throw Error('Chrome exited before opening DevTools');
+    await sleep(100);
+  }
+  assert(port,'Chrome did not start');
+  const target=(await (await fetch('http://127.0.0.1:'+port+'/json/list')).json()).find(t=>t.type==='page');
+  ws=new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j});
+  let seq=0;const pending=new Map(), errors=[];
+  ws.onmessage=e=>{
+    const m=JSON.parse(e.data);
+    if(m.id){const p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p[1](Error(m.error.message)):p[0](m.result)}}
+    else if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.text);
+  };
+  const send=(method,params={})=>new Promise((r,j)=>{let id=++seq;pending.set(id,[r,j]);ws.send(JSON.stringify({id,method,params}))});
+  const run=async expression=>{
+    const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
+    if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);
+    return r.result.value;
+  };
+  await send('Page.enable');await send('Runtime.enable');
+  const seed=()=>{
+    window.Android={aiPost(){},hasSecret(){return true},lock(){},unlock(){},version(){return '0.23.0-preview'},ytGet(){},setReminder(){}};
+    window.WebSocket=class{close(){}};
+    window.launchStates=[];
+    new MutationObserver(records=>{
+      for(const record of records)if(record.target.id==='appLaunch'&&record.target.classList.contains('leaving')){
+        window.launchStates.push(getComputedStyle(record.target).animationName);
+      }
+    }).observe(document,{subtree:true,attributes:true,attributeFilter:['class']});
+    if(!localStorage.getItem('user')){
+      localStorage.setItem('look',JSON.stringify({theme:'light',pal:'green',lite:0}));
+      localStorage.setItem('user',JSON.stringify({name:'طالب',f:false}));
+      localStorage.setItem('subjects',JSON.stringify([{id:'math',name:'الرياضيات واختبار مادة طويلة للغاية',exam:new Date().toISOString().slice(0,10)}]));
+      localStorage.setItem('stats',JSON.stringify({days:{[new Date().toLocaleDateString('en-CA')]:45},count:3}));
+      localStorage.setItem('seenv',JSON.stringify('0.23.0'));
+    }
+  };
+  await send('Page.addScriptToEvaluateOnNewDocument',{source:'('+seed.toString()+')()'});
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  await send('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/'});
+  const ready=async()=>{
+    for(let i=0;i<100;i++){
+      try{
+        if(await run("!!document.getElementById('welcome')?.textContent.includes('طالب') && !!document.querySelector('#files .subject') && document.getElementById('appLaunch')?.hidden && !document.getElementById('home').inert"))return;
+      }catch(e){if(!/context|navigat/i.test(e.message))throw e}
+      await sleep(100);
+    }
+    throw Error('Application failed to boot or launch overlay did not clear');
+  };
+  await ready();
+  assert(await run("window.launchStates.includes('fadeout')"),'Normal launch transition was not applied');
+  assert(await run("document.getElementById('storageWarning').hidden"),'Storage warning at boot');
+  const click=sel=>run('document.querySelector('+JSON.stringify(sel)+').click(); true');
+  const visible=sel=>run('!!document.querySelector('+JSON.stringify(sel)+')?.getClientRects().length');
+  assert(await visible('#free'));
+  assert(await run("document.getElementById('todaystudy').textContent.includes('45')"));
+  // Test the animated screen switch and the transform-only RTL tab indicator.
+  const pageAnimation=await run(`(() => {
+    document.querySelector('[data-t="subjects"]').click();
+    return document.getAnimations().some(a=>a.id==='ys-tab-enter'&&a.effect.target.dataset.screen==='subjects');
+  })()`);
+  assert(pageAnimation,'No entrance motion on tab switch');
+  await sleep(240);
+  const indicator=await run(`(() => {
+    const nav=document.getElementById('nav'),style=getComputedStyle(nav,'::before'),w=parseFloat(style.width);
+    return {dx:new DOMMatrix(style.transform).m41,w};
+  })()`);
+  assert(Math.abs(indicator.dx+indicator.w)<2,`RTL tab indicator misaligned: ${JSON.stringify(indicator)}`);
+  await run(`(() => {
+    for(const tab of ['planner','room','home'])document.querySelector('[data-t="'+tab+'"]').click();
+    return true;
+  })()`);
+  assert(await run("document.getElementById('home').dataset.tab==='home' && document.getAnimations().filter(a=>a.id==='ys-tab-enter').every(a=>a.effect.target.dataset.screen==='home')"));
+  // Drag move and cancellation must leave the expected tab selected.
+  const drag=cancel=>run(`(() => {
+    const nav=document.getElementById('nav');
+    const x=key=>{const r=nav.querySelector('[data-t="'+key+'"]').getBoundingClientRect();return r.left+r.width/2};
+    const a=x('home'),b=x('subjects');
+    for(const [type,clientX] of [['pointerdown',a],['pointermove',b],[${JSON.stringify(cancel?'pointercancel':'pointerup')},b]])nav.dispatchEvent(new PointerEvent(type,{pointerId:1,button:0,clientX,bubbles:true}));
+    return document.getElementById('home').dataset.tab;
+  })()`);
+  assert.equal(await drag(true),'home');await sleep(80);
+  assert.equal(await drag(false),'subjects');await sleep(240);
+  await click('[data-t="home"]');
+  for(const theme of ['light','dark']){
+    await click('#burger');await click('[data-th="'+theme+'"]');await click('#menuclose');await sleep(260);
+    for(const width of [320,390,768]){
+      await send('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:true});
+      for(const tab of ['home','subjects','planner','room','chat']){
+        await click('[data-t="'+tab+'"]');
+        const result=await run(`(() => {
+          const home=document.querySelector('main'),nav=document.querySelector('#nav');
+          return {tab:home.dataset.tab,active:nav.querySelector('[aria-pressed=true]').dataset.t,
+            visible:[...home.querySelectorAll(':scope > [data-screen]')].filter(e=>e.getClientRects().length).map(e=>e.dataset.screen),
+            width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,
+            tabs:[...nav.querySelectorAll('button')].filter(e=>!e.hidden).map(e=>e.getBoundingClientRect().width)};
+        })()`);
+        assert.equal(result.tab,tab);assert.equal(result.active,tab);
+        assert(result.visible.length && result.visible.every(x=>x===tab),JSON.stringify(result));
+        assert(result.scroll<=result.width+1,`Horizontal overflow at ${width}/${theme}/${tab}: ${JSON.stringify(result)}`);
+        assert(result.tabs.every(w=>w>=44),'Navigation targets too small');
+      }
+    }
+  }
+  await click('[data-t="subjects"]');
+  await click('#files .subject summary');
+  assert(await run("document.querySelector('#files .subject').open"));
+  await click('#files .subject summary');
+  assert(await run("!document.querySelector('#files .subject').open"),'Details close should not wait for animation');
+  await click('#files .subject summary');
+  assert(await run("document.querySelector('#files .subject').open"));
+  await click('#subtoggle');
+  await run("document.getElementById('subname').value='برمجة';true");await click('#subgo');
+  assert(await run("JSON.parse(localStorage.getItem('subjects')).some(s=>s.name==='برمجة')"));
+  await click('[data-t="planner"]');
+  await run("document.getElementById('tasktext').value='راجع المحاضرة';true");await click('#taskadd');
+  assert(await run("JSON.parse(localStorage.getItem('tasks')).some(t=>t.text==='راجع المحاضرة')"));
+  await click('#tasks input');assert(await run("JSON.parse(localStorage.getItem('tasks'))[0].done"));
+  await click('[data-t="home"]');await click('#free');assert(await visible('#focus'));assert(!(await visible('#home')));
+  await click('#stopbtn');await click('#cbtns button:nth-child(2)');assert(await visible('#home'));
+  assert(await run("document.getElementById('storageWarning').hidden"));
+  // Lightweight mode disables JS and CSS motion, including delayed drawer close.
+  await click('#burger');await click('#litefx');await click('#menuclose');
+  assert(await run("document.getElementById('menu').hidden && document.documentElement.classList.contains('lite')"));
+  assert(await run(`(() => {
+    document.querySelector('[data-t="planner"]').click();
+    return !document.getAnimations().some(a=>a.id==='ys-tab-enter')&&getComputedStyle(document.getElementById('nav'),'::before').transitionDuration==='0s';
+  })()`),'Lite mode did not disable motion');
+  await click('#burger');await click('#litefx');await click('#menuclose');await sleep(200);
+  await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await sleep(80);
+  assert(await run(`(() => {
+    document.querySelector('[data-t="subjects"]').click();
+    return !document.getAnimations().some(a=>a.id==='ys-tab-enter')&&getComputedStyle(document.getElementById('nav'),'::before').transitionDuration==='0s';
+  })()`),'System reduced motion was ignored');
+  const oldDocumentTime=await run("performance.timeOrigin");
+  await send('Page.reload');
+  for(let i=0;i<100;i++){
+    await sleep(50);
+    try{if(await run("performance.timeOrigin")!==oldDocumentTime)break}catch{}
+  }
+  await ready();
+  assert(await run("window.launchStates.length===0 && document.getElementById('appLaunch').hidden"),'Reduced-motion launch should have no exit delay');
+  assert(await run("JSON.parse(localStorage.getItem('subjects')).some(s=>s.name==='برمجة') && JSON.parse(localStorage.getItem('tasks'))[0].done"),'Data lost on relaunch');
+  assert.deepEqual(errors,[]);
+  console.log('PASS: browser boot, 5 tabs, RTL layouts at 320/390/768px in light/dark, subject and task persistence, timer and settings.');
+  console.log('PASS: launch fade, rapid tab changes, RTL indicator drag/cancel, immediate details close, lite and OS reduced motion, relaunch data integrity.');
+}
+test().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{
+  ws?.close();proc?.kill();server.close();setTimeout(()=>{try{fs.rmSync(profile,{recursive:true,force:true})}catch{}},500);
+});
