@@ -168,6 +168,7 @@ async function test() {
   assert(await run("document.getElementById('planpreview').textContent.includes('مراجعة شاملة') && document.getElementById('planpreview').textContent.includes('امتحان تدريبي')"));
   assert.equal(await run('window.mockRequests.length'),0,'AI request should not happen when planning');
   assert(await visible('#planweeknav'));
+  assert(await run("getComputedStyle(document.getElementById('planpreview')).maxHeight==='none' && getComputedStyle(document.querySelector('#planpreview .plan-day')).borderTopLeftRadius==='15px' && document.querySelector('#caldays button').getBoundingClientRect().height>=76"),'Planner styles not applied after the legacy styles');
   assert.equal(await run("document.querySelectorAll('#planpreview .plan-day').length"),7);
   assert(await run("!document.getElementById('plannext').disabled"));
   await click('#plannext');
