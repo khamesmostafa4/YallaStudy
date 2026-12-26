@@ -146,9 +146,10 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
-          gh release create "v$VERSION" "yalla-mozakra-$VERSION.apk" \
-            --repo "$GITHUB_REPOSITORY" --title "YallaStudy $VERSION" \
-            --generate-notes --target "$GITHUB_SHA"
+          python3 scripts/release_notes.py --version "$VERSION" --channel official --output official-notes.md
+          gh release create "v$VERSION" "yalla-mozakra-$VERSION.apk#Android APK" \
+            --repo "$GITHUB_REPOSITORY" --title "YallaStudy v$VERSION" \
+            --notes-file official-notes.md --target "$GITHUB_SHA" --latest
 
   publish-preview:
     name: Publish isolated test APK to Releases
@@ -173,7 +174,7 @@ jobs:
           set -euo pipefail
           V=$(sed -n "s/^[[:space:]]*versionName '\([^']*\)'$/\1/p" app/build.gradle)
           [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          if [[ "$GITHUB_REF" == refs/heads/main ]] && gh release view "v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if gh release view "v$V" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq 'select(.isDraft == false and .isPrerelease == false) | "official"' | grep -qx official; then
             echo "Official v$V is already available."
             exit 0
           fi
@@ -192,17 +193,12 @@ jobs:
           "$tools/apksigner" verify "$apk"
           asset="YallaStudy-Test-$V.apk"
           cp "$apk" "$asset"
-          cat > preview-notes.md <<'NOTES'
-          ## YallaStudy Test
-          نسخة تجريبية للتثبيت بجانب التطبيق الأساسي.
-          
-          - Package: `com.study.corner.preview`
-          - البيانات المحلية منفصلة. يمكنك استيراد نسخة احتياطية من التطبيق القديم للتجربة.
-          - لا تحذف التطبيق الأساسي. هذا APK موقّع بمفتاح Debug الخاص بالبناء، وقد يختلف هذا المفتاح بين مرات البناء.
-          - هذه النسخة ليست تحديثًا تلقائيًا للنسخة الرسمية.
-          - تم اجتياز فحوصات المصدر وبناء APK. الاختبار على هاتف فعلي ما زال مطلوبًا.
-          NOTES
-          gh release create "$TAG" "$asset" \
+          python3 scripts/release_notes.py --version "$V" --channel preview --output preview-notes.md
+          gh release create "$TAG" "$asset#Android Test APK" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "YallaStudy $V — Test" --notes-file preview-notes.md \
+            --title "YallaStudy v$V · Preview #$GITHUB_RUN_NUMBER" --notes-file preview-notes.md \
             --prerelease --latest=false
+      - name: Organize release history and archive redundant previews
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release_maintenance.py --repo "$GITHUB_REPOSITORY" --apply
