@@ -65,7 +65,7 @@ async function test() {
     if(!localStorage.getItem('user')){
       localStorage.setItem('look',JSON.stringify({theme:'light',pal:'green',lite:0}));
       localStorage.setItem('user',JSON.stringify({name:'طالب',f:false}));
-      localStorage.setItem('subjects',JSON.stringify([{id:'math',name:'الرياضيات واختبار مادة طويلة للغاية',exam:(()=>{const d=new Date();d.setDate(d.getDate()+2);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')})()}]));
+      localStorage.setItem('subjects',JSON.stringify([{id:'math',name:'الرياضيات واختبار مادة طويلة للغاية',exam:(()=>{const d=new Date();d.setDate(d.getDate()+2);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')})(),exams:[{id:'final',title:'فاينل',date:(()=>{const d=new Date();d.setDate(d.getDate()+10);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')})()}]}]));
       localStorage.setItem('stats',JSON.stringify({days:{[new Date().toLocaleDateString('en-CA')]:45},count:3}));
       localStorage.setItem('seenv',JSON.stringify('0.24.0'));
     }
@@ -167,9 +167,30 @@ async function test() {
   await click('#planbuild');
   assert(await run("document.getElementById('planpreview').textContent.includes('مراجعة شاملة') && document.getElementById('planpreview').textContent.includes('امتحان تدريبي')"));
   assert.equal(await run('window.mockRequests.length'),0,'AI request should not happen when planning');
+  assert(await visible('#planweeknav'));
+  assert.equal(await run("document.querySelectorAll('#planpreview .plan-day').length"),7);
+  assert(await run("!document.getElementById('plannext').disabled"));
+  await click('#plannext');
+  assert(await run("document.getElementById('planweektitle').textContent.includes('الأسبوع 2 من')"));
+  await click('#planprev');
+  assert(await run("document.getElementById('planweektitle').textContent.includes('الأسبوع 1 من')"));
+  for(const width of [320,390,768]){
+    await send('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:true});
+    const geometry=await run(`(() => {const e=document.getElementById('planpreview'),w=document.documentElement.clientWidth;return {page:document.documentElement.scrollWidth,w,preview:e.scrollWidth,pw:e.clientWidth,days:[...document.querySelectorAll('#caldays button')].map(x=>({w:x.clientWidth,s:x.scrollWidth}))}})()`);
+    assert(geometry.page<=geometry.w+1&&geometry.preview<=geometry.pw+1&&geometry.days.every(x=>x.s<=x.w+1),`Planner overflow at ${width}: ${JSON.stringify(geometry)}`);
+  }
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+
   await click('#planapply');
   const date=await run(`(() => {const ts=JSON.parse(localStorage.getItem('tasks'));const review=ts.find(t=>t.kind==='exam-review'),mock=ts.find(t=>t.kind==='exam-mock');return {review:review.date,mock:mock.date,exam:mock.examDate,manual:ts.some(t=>t.text==='راجع المحاضرة'&&t.done)}})()`);
   assert(date.manual);assert(date.review<date.mock&&date.mock<date.exam);
+  assert(await visible('#tasksummary'));
+  assert(await run("document.querySelector('#tasksummary [role=progressbar]')!==null"));
+  await click('#taskfilters [data-filter="done"]');
+  assert(await run("[...document.querySelectorAll('#tasks .task-wrap')].every(t=>t.dataset.done==='true')"));
+  await click('#taskfilters [data-filter="all"]');
+  assert(await run("document.querySelectorAll('#tasks .task-wrap').length>=1"));
+
   await run(`document.getElementById('caldate').value=${JSON.stringify(date.review)};document.getElementById('caldate').dispatchEvent(new Event('change'));true`);
   await run("[...document.querySelectorAll('#tasks button')].find(b=>b.textContent==='راجع المادة').click();true");
   assert(await visible('#quiz'));assert(await run("document.getElementById('qbody').textContent.includes('calculus')"));await click('#qclose');
@@ -187,7 +208,7 @@ async function test() {
   assert(await run("document.querySelector('#qbody .score').textContent==='10 / 10'"));
   assert(await run("JSON.parse(localStorage.getItem('study24mocks'))[0].attempts[0].score===10 && JSON.parse(localStorage.getItem('tasks')).find(t=>t.kind==='exam-mock').done"));
   await click('#qclose');
-  console.log('PASS: exam review and mock tasks, opt-in generation using selected material, score only after submission, saved results');
+  console.log('PASS: paged weekly plan, responsive preview at 320/390/768px, daily filters and progress, exam review, mock generation using selected material, saved results');
 
   await click('[data-t="home"]');await click('#free');assert(await visible('#focus'));assert(!(await visible('#home')));
   await click('#stopbtn');await click('#cbtns button:nth-child(2)');assert(await visible('#home'));
