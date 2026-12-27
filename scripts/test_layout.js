@@ -306,11 +306,14 @@ async function test() {
   assert(await run("document.getElementById('libsort').value==='exam'"),'Sort preference lost on relaunch');
   await click('[data-t=chat]');assert(await run("document.getElementById('aimsgs').textContent.includes('Derivative explanation')"),'Assistant history lost on relaunch');
   await click('[data-t="subjects"]');
+  const lecturesOnly="[...document.querySelectorAll('#files .subject')].find(x=>x.querySelector('.sname')?.textContent==='Lectures only')";
+  await run(`${lecturesOnly}.open=true;true`);
+  for(let i=0;i<20;i++){if(await run(`!!${lecturesOnly}.querySelector('.lecp')`))break;await sleep(50)}
+  await run(`${lecturesOnly}.querySelector('.lecp').open=true;true`);
+  const uploadButton=`[...${lecturesOnly}.querySelectorAll('.lecp button')].find(b=>b.textContent.includes('محاضرة للمادة'))`;
+  for(let i=0;i<20;i++){if(await run(`!!${uploadButton}`))break;await sleep(50)}
   await run(`(() => {
-    const subject=[...document.querySelectorAll('#files .subject')].find(x=>x.querySelector('.sname')?.textContent==='Lectures only');
-    const panel=subject.querySelector('.lecp');
-    panel.open=true;
-    const input=document.getElementById('file'),upload=[...panel.querySelectorAll('button')].find(b=>b.textContent.includes('محاضرة للمادة'));
+    const input=document.getElementById('file'),upload=${uploadButton};
     input.click=()=>{};upload.click();delete input.click;
     const dt=new DataTransfer();dt.items.add(new File(['Planner lecture.'], 'planner-notes.txt',{type:'text/plain'}));
     input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));return true;
