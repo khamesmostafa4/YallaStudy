@@ -1,6 +1,14 @@
 const assert=require('node:assert/strict');
 const S=require('../app/src/main/assets/study24.js');
 (async()=>{
+assert.equal(S.subjectInitials('Operating Systems'),'OS');
+assert.equal(S.subjectInitials('Software engineering'),'SE');
+assert.equal(S.subjectInitials('Algorithm'),'A');
+assert.equal(S.subjectInitials('  هندسة   البرمجيات  '),'ها');
+assert.equal(S.subjectInitials('رياضيات'),'ر');
+assert.equal(S.subjectInitials('Computer Systems Architecture'),'CS');
+assert.equal(S.subjectInitials('«Data» — Structures'),'DS');
+assert.equal(S.subjectInitials(''),'م');
 const today='2026-12-26',units=[
  {key:'a',sid:'s',deadline:'2026-12-27',priority:3,minutes:45},
  {key:'b',sid:'s',deadline:'2026-12-28',priority:2,minutes:30},

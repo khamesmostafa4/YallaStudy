@@ -390,6 +390,7 @@ input[type=text],input[type=password],input[type=number],input[type=date],select
 .home-shortcuts h2{margin:2px 0 3px}
 .shortcut{width:100%;display:flex;align-items:center;gap:12px;text-align:start;padding:12px;border-radius:var(--radius)}
 .shortcut-icon,.subject-icon{width:43px;height:43px;flex:none;display:grid;place-items:center;background:var(--soft);color:var(--acc);border-radius:12px;font-weight:750;font-size:1.18rem}
+.subject-icon-pair{font-size:1rem;letter-spacing:normal;white-space:nowrap}
 .short-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;overflow-wrap:anywhere}
 .short-text b{font-size:.94rem}
 .short-text small{font-weight:400;font-size:.78rem}
@@ -1106,7 +1107,7 @@ function syncNativeBars(){
 syncNativeBars();
 Promise.resolve().then(()=>recoverRestore()).then(function startApp(){
 applyInitialLook();
-const APP_VERSION='0.25.2';
+const APP_VERSION='0.25.3';
 const $=id=>document.getElementById(id);
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
 /* look: light / dark / follow the phone (default), plus a colour palette */
@@ -1357,7 +1358,9 @@ function subjectBox(s,displayFiles=subLectures(s),force=false){
   const ls=subLectures(s),tot=ls.reduce((n,f)=>n+sessions(f).length,0),left=ls.reduce((n,f)=>n+lecLeft(f),0),exam=Study24.nextExam(s,day());
   const sv=vids.filter(v=>v.subj===s.id),vt=sv.reduce((n,v)=>n+v.items.length,0),vd=sv.reduce((n,v)=>n+vDoneN(v),0);
   const units=tot+vt,pct=subjectProgress(ls,vt,vd),det=el('details',{className:'box subject',open:force||subOpen[s.id]===true});
-  det.append(el('summary',{},el('span',{className:'subject-icon',textContent:(Array.from(s.name.trim())[0]||'م').toUpperCase(),ariaHidden:'true'}),el('span',{className:'subject-title'},el('span',{className:'sname',textContent:s.name,dir:'auto'}),el('span',{className:'muted',textContent:[`${ls.length} محاضرة`,...(vt?[`${vt} فيديو`]:[]),...(exam?[`امتحان ${exam.date}`]:[]),...(s.archived?['مؤرشفة']:[])].join(' · ')}),...(units?[el('span',{className:'subject-progress'},el('span',{className:'meter'},el('i',{style:`width:${pct}%`})),el('small',{textContent:pct+'%'}))]:[]))));
+  const initials=Study24.subjectInitials(s.name);
+  const icon=el('span',{className:'subject-icon'+(Array.from(initials).length>1?' subject-icon-pair':''),dir:'auto',textContent:initials,ariaHidden:'true'});
+  det.append(el('summary',{},icon,el('span',{className:'subject-title'},el('span',{className:'sname',textContent:s.name,dir:'auto'}),el('span',{className:'muted',textContent:[`${ls.length} محاضرة`,...(vt?[`${vt} فيديو`]:[]),...(exam?[`امتحان ${exam.date}`]:[]),...(s.archived?['مؤرشفة']:[])].join(' · ')}),...(units?[el('span',{className:'subject-progress'},el('span',{className:'meter'},el('i',{style:`width:${pct}%`})),el('small',{textContent:pct+'%'}))]:[]))));
   let built=false;
   const build=()=>{
     if(built)return;built=true;
@@ -3870,6 +3873,7 @@ $('studyremind').onchange=$('studyremindtime').onchange=()=>{opt.studyRemind=$('
 for(const b of $('focuspresets').querySelectorAll('button'))b.onclick=()=>{cfg.work=+b.dataset.work;cfg.brk=+b.dataset.break;$('work').value=cfg.work;$('brk').value=cfg.brk;save('cfg',cfg);summary();invalidatePlan();for(const x of $('focuspresets').querySelectorAll('button'))x.setAttribute('aria-pressed',x===b)};
 /* what's new: shown once after an update. Every release adds its own entry at the top (make.py checks this) */
 const NEWS=[
+  ['0.25.3',['أيقونة المادة بتعرض أول حرف من اسمها، أو أول حرفين من أول كلمتين']],
   ['0.25.2',['الجدول المقترح بيخصص اليوم اللي قبل الامتحان لمادته، ويقسم الوقت بين المواد لو امتحاناتها في نفس اليوم']],
   ['0.25.1',['الجدول بيميز الفيديوهات والمحاضرات ويجمع بينهم حسب محتوى المادة','الفيديوهات الطويلة بتتوزع حسب مدتها والوقت المتاح، وتقدر تضبط المدة من موادي']],
   ['0.25.0',['تاب المساعد بتصميم جديد وسياق اختياري لكل مادة','ردود تدريجية مع إيقاف وإعادة المحاولة وإملاء وقراءة صوتية','حفظ المحادثات والمرفقات بدون الحدود القديمة ودمجها في النسخ الاحتياطية','مراجع للصفحات المتاحة، ملخصات ومهام وكروت واختبارات بعد تأكيدك','اختبارات تكيفية حسب نتائجك السابقة وإدارة أفضل للطلبات والاستهلاك']],

@@ -6,6 +6,16 @@ const Study24=(()=>{
   const shift=(d,n)=>{const x=new Date(d+'T12:00:00');x.setDate(x.getDate()+n);return date(x)};
   const normalize=s=>String(s??'').normalize('NFKD').replace(/[\u064B-\u065F\u0670]/g,'').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').toLocaleLowerCase().trim();
   const matches=(query,...values)=>normalize(query).split(/\s+/).filter(Boolean).every(q=>values.some(v=>normalize(v).includes(q)));
+  function subjectInitials(name){
+    const initials=[];
+    for(const word of String(name??'').normalize('NFC').trim().split(/\s+/u)){
+      const first=word.match(/[\p{L}\p{N}]/u)?.[0];
+      if(!first)continue;
+      initials.push(Array.from(first.toUpperCase())[0]);
+      if(initials.length===2)break;
+    }
+    return initials.join('')||'م';
+  }
   const examList=s=>[...(validDate(s.exam)?[{id:'main',title:'الامتحان',date:s.exam}]:[]),...(Array.isArray(s.exams)?s.exams.filter(e=>e&&validDate(e.date)):[])].sort((a,b)=>a.date.localeCompare(b.date));
   const nextExam=(s,today)=>examList(s).find(e=>e.date>=today);
   // The nearest upcoming date includes extra exams and today's exam. Past
@@ -236,6 +246,6 @@ const Study24=(()=>{
     }
     return next;
   }
-  return {clamp,date,validDate,shift,normalize,matches,examList,nextExam,sortSubjectsByExam,examPrepUnits,examEves,makePlan,videoSeconds,videoTime,remainingVideoRanges,taskDate,tasksFor,cardKey,rateCard,allCards,dueCards,lines,decodeBlob,mergePrefs};
+  return {clamp,date,validDate,shift,normalize,matches,subjectInitials,examList,nextExam,sortSubjectsByExam,examPrepUnits,examEves,makePlan,videoSeconds,videoTime,remainingVideoRanges,taskDate,tasksFor,cardKey,rateCard,allCards,dueCards,lines,decodeBlob,mergePrefs};
 })();
 if(typeof module!=='undefined')module.exports=Study24;
