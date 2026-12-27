@@ -36,6 +36,34 @@ const moved=S.makePlan(prep.filter(t=>t.sid==='math'&&t.examId==='main'),{today,
 assert.equal(moved.scheduled.find(x=>x.kind==='exam-review').date,today);
 assert.equal(moved.scheduled.find(x=>x.kind==='exam-mock').date,'2026-12-28');
 
+const eveA='2026-12-27',eveB='2026-12-28';
+const consecutive=[{id:'a',name:'Math',exam:'2026-12-28'},{id:'b',name:'Physics',exam:'2026-12-29'}];
+const manual={id:'manual',sid:'outside',date:eveA,minutes:20};
+const outside=[{key:'lecture',sid:'outside',deadline:eveB,minutes:30,priority:3},
+  {key:'unrelated-video',sid:'outside',deadline:eveB,minutes:120,priority:2,videoId:'other',videoDuration:7200,videoRanges:[[0,7200]]}];
+const eveOptions={today,minutes:120,days:[6],subjects:consecutive,existing:[manual]};
+const focused=S.makePlan([...S.examPrepUnits(consecutive,eveOptions),...outside],eveOptions);
+assert.deepEqual([...focused.eve.get(eveA).keys()],['a']);
+assert.deepEqual([...focused.eve.get(eveB).keys()],['b']);
+assert(focused.scheduled.some(t=>t.sid==='outside'&&t.date===today));
+assert(focused.unscheduled.some(t=>t.key.startsWith('unrelated-video')));
+for(const [day,sid,budget] of [[eveA,'a',100],[eveB,'b',120]]){
+  const booked=focused.scheduled.filter(t=>t.date===day);
+  assert(booked.every(t=>t.sid===sid),'No other subject should be placed on an exam eve');
+  assert.equal(booked.reduce((sum,t)=>sum+t.minutes,0),budget);
+  assert.equal(focused.used.get(day),120);
+  assert(booked.some(t=>t.kind==='exam-eve-review'));
+}
+const completed={...focused.scheduled.find(t=>t.date===eveA&&t.kind==='exam-eve-review'),id:'completed',day:eveA,auto:true,done:true};
+const redoOptions={...eveOptions,existing:[manual,completed]};
+const redo=S.makePlan(S.examPrepUnits(consecutive,redoOptions),redoOptions);
+assert(!redo.scheduled.some(t=>t.key===completed.key));
+assert.equal(redo.used.get(eveA),120);
+const sameDay=[{id:'a',name:'Math',exam:'2026-12-28',exams:[{id:'midterm',title:'Midterm',date:'2026-12-28'}]},
+  {id:'b',name:'Physics',exam:'2026-12-28'},{id:'archived',archived:true,exam:'2026-12-28'}];
+const shared=S.makePlan([],{today,minutes:61,days:[6],subjects:sameDay});
+assert.deepEqual(shared.scheduled.map(t=>[t.date,t.sid,t.minutes]),[[eveA,'a',31],[eveA,'b',30]]);
+
 assert.equal(S.videoSeconds('١:١٥:١٠'),4510);
 assert.equal(S.videoSeconds('2:70'),0);
 assert.equal(S.videoTime(4510),'1:15:10');

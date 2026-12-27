@@ -62,26 +62,58 @@ const Study24=(()=>{
     }
     return result;
   }
+
+  function examEves(subjects,today,horizon=60){
+    const byDate=new Map(),through=shift(today,horizon);
+    for(const subject of subjects){
+      if(subject.archived)continue;
+      for(const exam of examList(subject)){
+        if(exam.date<=today||exam.date>through)continue;
+        const date=shift(exam.date,-1);
+        if(!byDate.has(date))byDate.set(date,new Map());
+        const bySubject=byDate.get(date);
+        if(!bySubject.has(subject.id))bySubject.set(subject.id,{sid:subject.id,subjectName:subject.name,
+          examId:exam.id,examDate:exam.date,examTitle:exam.title||'امتحان',priority:clamp(subject.priority,1,3,1)});
+      }
+    }
+    return byDate;
+  }
+
   // Earliest deadlines first, high priority breaks ties. Every unit consumes time
   // only once; never allocate a day past its deadline or over the capacity.
-  function makePlan(units,{today,minutes,days,existing=[],horizon=60}){
-    const capacity=clamp(minutes,15,720,120),allowed=new Set(days),used=new Map();
-    for(const t of existing)if(!t.done&&!t.auto){
-      const d=validDate(t.date)?(t.date<today?today:t.date):today;
-      used.set(d,(used.get(d)||0)+clamp(t.minutes,1,720,25));
+  function makePlan(units,{today,minutes,days,subjects=[],existing=[],horizon=60}){
+    const capacity=clamp(minutes,15,720,120),allowed=new Set(days),used=new Map(),eve=examEves(subjects,today,horizon);
+    for(const t of existing){
+      const planned=validDate(t.date)&&t.date>today?t.date:today;
+      if(!t.done&&!t.auto)used.set(planned,(used.get(planned)||0)+clamp(t.minutes,1,720,25));
+      // Keep time already spent on the reserved day when rebuilding the plan.
+      const completion=validDate(t.day)?t.day:t.date;
+      if(t.done&&eve.has(completion)&&Number(t.minutes)>0)used.set(completion,(used.get(completion)||0)+clamp(t.minutes,1,720,25));
     }
+    const budgets=new Map();
+    for(const [date,exams] of eve){
+      const remaining=Math.max(0,capacity-(used.get(date)||0));
+      const ordered=[...exams.values()].sort((a,b)=>b.priority-a.priority||String(a.sid).localeCompare(String(b.sid)));
+      budgets.set(date,new Map(ordered.map(({sid},i)=>[sid,Math.floor(remaining/ordered.length)+(i<remaining%ordered.length?1:0)])));
+    }
+    const freeFor=(d,sid)=>budgets.has(d)?budgets.get(d).get(sid)||0:capacity-(used.get(d)||0);
     const scheduled=[],unscheduled=[],seen=new Set();
+    const add=(task,d,min)=>{
+      scheduled.push({...task,date:d,minutes:min});
+      used.set(d,(used.get(d)||0)+min);
+      if(budgets.has(d))budgets.get(d).set(task.sid,freeFor(d,task.sid)-min);
+    };
     const cmp=(a,b)=>a.deadline.localeCompare(b.deadline)||b.priority-a.priority||String(a.sid).localeCompare(String(b.sid))||(a.order||0)-(b.order||0);
     const prep=units.filter(u=>u.kind==='exam-review'||u.kind==='exam-mock')
       .sort((a,b)=>a.examDate.localeCompare(b.examDate)||String(a.prepKey).localeCompare(String(b.prepKey))||a.order-b.order);
     const regular=units.filter(u=>u.kind!=='exam-review'&&u.kind!=='exam-mock').sort(cmp);
-    const dates=Array.from({length:horizon},(_,i)=>shift(today,i));
+    const dates=Array.from({length:horizon},(_,i)=>shift(today,i)).filter(d=>eve.has(d)||allowed.has(new Date(d+'T12:00:00').getDay()));
     const reviewDates=new Map(existing.filter(t=>t.kind==='exam-review'&&(t.done||!t.auto)&&validDate(t.date)).map(t=>[t.prepKey,t.date]));
     const lastVideoDate=new Map();
     for(const unit of [...prep,...regular]){
       if(seen.has(unit.key))continue;seen.add(unit.key);
       const min=clamp(unit.minutes,1,720,25);
-      let candidates=dates.filter(d=>d<=unit.deadline&&allowed.has(new Date(d+'T12:00:00').getDay()));
+      let candidates=dates.filter(d=>d<=unit.deadline&&(!eve.has(d)||eve.get(d).has(unit.sid)));
       if(unit.target){
         // Prefer the intended day, then a nearby earlier day; use a later
         // day only if necessary, and never past the exam deadline.
@@ -93,17 +125,14 @@ const Study24=(()=>{
       if(unit.videoDuration){
         for(const [start,end] of unit.videoRanges){
           let cursor=start;
-          const whole=candidates.find(d=>d>=(lastVideoDate.get(unit.sid)||today)&&Math.min(180,capacity-(used.get(d)||0))*60>=end-start);
+          const whole=candidates.find(d=>d>=(lastVideoDate.get(unit.sid)||today)&&Math.min(180,freeFor(d,unit.sid))*60>=end-start);
           for(const d of whole?[whole]:candidates){
             if(d<(lastVideoDate.get(unit.sid)||today))continue;
-            const available=capacity-(used.get(d)||0);
-            if(available<=0)continue;
             // Keep each task inside the focus timer's 180-minute ceiling.
-            while(cursor<end&&capacity>(used.get(d)||0)){
-              const seconds=Math.min(180,capacity-(used.get(d)||0))*60;
+            while(cursor<end&&freeFor(d,unit.sid)>0){
+              const seconds=Math.min(180,freeFor(d,unit.sid))*60;
               const part=videoPart(unit,cursor,Math.min(end,cursor+seconds));
-              scheduled.push({...part,date:d});
-              used.set(d,(used.get(d)||0)+part.minutes);
+              add(part,d,part.minutes);
               lastVideoDate.set(unit.sid,d);
               cursor=part.videoEnd;
             }
@@ -113,11 +142,26 @@ const Study24=(()=>{
         }
         continue;
       }
-      const slot=candidates.find(d=>(used.get(d)||0)+min<=capacity);
-      if(slot){used.set(slot,(used.get(slot)||0)+min);scheduled.push({...unit,date:slot,minutes:min});if(unit.kind==='exam-review')reviewDates.set(unit.prepKey,slot);if(unit.videoId)lastVideoDate.set(unit.sid,slot)}
+      const slot=candidates.find(d=>freeFor(d,unit.sid)>=min);
+      if(slot){add(unit,slot,min);if(unit.kind==='exam-review')reviewDates.set(unit.prepKey,slot);if(unit.videoId)lastVideoDate.set(unit.sid,slot)}
       else unscheduled.push(unit);
     }
-    return {scheduled,unscheduled,used};
+    // Fill the remaining time with a review for the exam subject, even if
+    // all of its original materials have already been completed.
+    const occupied=new Set(existing.filter(t=>t.key&&(t.done||!t.auto)).map(t=>t.key));
+    for(const [d,exams] of [...eve].sort(([a],[b])=>a.localeCompare(b))){
+      for(const exam of exams.values()){
+        let part=1;
+        while(freeFor(d,exam.sid)>0){
+          const key='exam-eve:'+exam.sid+':'+exam.examDate+':'+part++;
+          if(occupied.has(key))continue;
+          const block=Math.min(180,freeFor(d,exam.sid));
+          add({...exam,key,kind:'exam-eve-review',originalTarget:d,deadline:d,priority:3,
+            text:'مراجعة ليلة الامتحان · '+exam.subjectName},d,block);
+        }
+      }
+    }
+    return {scheduled,unscheduled,used,eve};
   }
   const taskDate=(task,today)=>validDate(task.date)?task.date:(task.done&&validDate(task.day)?task.day:today);
   function tasksFor(tasks,selected,today){
@@ -192,6 +236,6 @@ const Study24=(()=>{
     }
     return next;
   }
-  return {clamp,date,validDate,shift,normalize,matches,examList,nextExam,sortSubjectsByExam,examPrepUnits,makePlan,videoSeconds,videoTime,remainingVideoRanges,taskDate,tasksFor,cardKey,rateCard,allCards,dueCards,lines,decodeBlob,mergePrefs};
+  return {clamp,date,validDate,shift,normalize,matches,examList,nextExam,sortSubjectsByExam,examPrepUnits,examEves,makePlan,videoSeconds,videoTime,remainingVideoRanges,taskDate,tasksFor,cardKey,rateCard,allCards,dueCards,lines,decodeBlob,mergePrefs};
 })();
 if(typeof module!=='undefined')module.exports=Study24;

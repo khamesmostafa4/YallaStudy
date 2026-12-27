@@ -1106,7 +1106,7 @@ function syncNativeBars(){
 syncNativeBars();
 Promise.resolve().then(()=>recoverRestore()).then(function startApp(){
 applyInitialLook();
-const APP_VERSION='0.25.1';
+const APP_VERSION='0.25.2';
 const $=id=>document.getElementById(id);
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
 /* look: light / dark / follow the phone (default), plus a colour palette */
@@ -3192,7 +3192,8 @@ function quizRender(){
    generation is always opt-in, while saved questions can be used offline. */
 let subjectMocks=load('study24mocks',[]);
 if(!Array.isArray(subjectMocks))subjectMocks=[];
-const prepKind=t=>t.kind==='exam-review'||t.kind==='exam-mock';
+const isExamReview=t=>t.kind==='exam-review'||t.kind==='exam-eve-review';
+const prepKind=t=>isExamReview(t)||t.kind==='exam-mock';
 function prepNote(t){
   if(!prepKind(t))return '';
   if(t.date===t.originalTarget)return t.kind==='exam-review'?'قبل الامتحان بيومين':'قبل الامتحان بيوم';
@@ -3371,7 +3372,7 @@ function taskEdit(t,wrap){
   wrap.append(el('div',{className:'task-edit'},el('label',{className:'fl'},'المهمة',name),el('label',{className:'fl'},'المادة',sub),el('div',{className:'two-col'},el('label',{className:'fl'},'التاريخ',date),el('label',{className:'fl'},'الوقت',time),el('label',{className:'fl'},'الدقائق',mins),el('label',{className:'fl'},'الأولوية',prio)),btn('حفظ التعديل',()=>{if(!name.value.trim()||!Study24.validDate(date.value))return;Object.assign(t,{text:name.value.trim(),date:date.value,time:time.value,minutes:Study24.clamp(mins.value,1,180,cfg.work),priority:+prio.value,sid:sub.value,auto:false,...(prepKind(t)&&sub.value!==t.sid?{kind:'',key:'',prepKey:'',examDate:'',examId:'',examTitle:''}:{})});saveTasks();invalidatePlan();renderExtra()},'primary')));
 }
 const plannerDate=(d,options={weekday:'long',day:'numeric',month:'long'})=>new Date(d+'T12:00:00').toLocaleDateString('ar-EG',options);
-const plannerKind=t=>t.kind==='exam-review'?'review':t.kind==='exam-mock'?'mock':t.kind==='actual-exam'?'exam':t.kind==='spaced-review'?'review':t.manual?'manual':t.videoId?'video':t.fid?'lecture':'study';
+const plannerKind=t=>isExamReview(t)||t.kind==='exam-eve'||t.kind==='spaced-review'?'review':t.kind==='exam-mock'?'mock':t.kind==='actual-exam'?'exam':t.manual?'manual':t.videoId?'video':t.fid?'lecture':'study';
 const plannerLabel=t=>({review:'مراجعة',mock:'امتحان تدريبي',exam:'امتحان حقيقي',manual:'مهمة يدوية',video:'فيديو',lecture:'محاضرة',study:'مذاكرة'})[plannerKind(t)];
 function videoPlanNote(t){
   if(t.videoEstimated)return 'المدة تقديرية · عدّل مدة الفيديو من موادي';
@@ -3404,7 +3405,7 @@ function renderTasks(){
     const c=el('input',{type:'checkbox',checked:!!t.done});c.setAttribute('aria-label','إكمال '+t.text);
     c.onchange=()=>{t.done=c.checked;t.day=day();saveTasks();invalidatePlan();renderExtra()};
     const subject=s?.name||t.subjectName||'',meta=[t.minutes?dur(t.minutes):'',videoPlanNote(t),t.time||'',t.priority>1?priorityText(t.priority):'',prepKind(t)?'امتحان '+plannerDate(t.examDate,{day:'numeric',month:'short'}):'',prepKind(t)?prepNote(t):'',!t.done&&Study24.taskDate(t,today)<today?'متأخرة':''].filter(Boolean);
-    const start=btn(t.kind==='exam-mock'?'حل امتحان':t.kind==='exam-review'?'راجع المادة':g('ابدأ','ابدئي'),()=>startTask(t),'primary'),edit=btn('تعديل',()=>taskEdit(t,wrap),'quiet'),remove=btn('✕',()=>{tasks=tasks.filter(x=>x!==t);saveTasks();invalidatePlan();renderExtra()},'quiet');remove.setAttribute('aria-label','حذف المهمة');
+    const start=btn(t.kind==='exam-mock'?'حل امتحان':isExamReview(t)?'راجع المادة':g('ابدأ','ابدئي'),()=>startTask(t),'primary'),edit=btn('تعديل',()=>taskEdit(t,wrap),'quiet'),remove=btn('✕',()=>{tasks=tasks.filter(x=>x!==t);saveTasks();invalidatePlan();renderExtra()},'quiet');remove.setAttribute('aria-label','حذف المهمة');
     wrap.append(el('div',{className:'task'+(t.done?' done':'')},el('label',{className:'chk'},c,el('span',{className:'task-copy'},el('b',{textContent:t.text,dir:'auto'}),el('span',{className:'task-tags'},plannerTag({...t,manual:!t.auto&&!prepKind(t)}),...(subject&&!t.text.includes(subject)?[el('span',{className:'task-subject',textContent:subject,dir:'auto'})]:[]))))),
       ...(meta.length?[el('div',{className:'task-meta',textContent:meta.join(' · ')})]:[]),
       el('div',{className:'task-actions'},...(t.done?[]:[start]),edit,remove));
@@ -3414,7 +3415,7 @@ function renderTasks(){
   const sel=$('tasksub'),was=sel.value;sel.hidden=!subjects.length;sel.replaceChildren(el('option',{value:'',textContent:'من غير مادة'}),...subjects.filter(s=>!s.archived).map(s=>el('option',{value:s.id,textContent:s.name})));sel.value=subjects.some(s=>s.id===was)?was:'';
 }
 function startTask(t){
-  if(t.kind==='exam-review')return openSubjectReview(t);
+  if(isExamReview(t))return openSubjectReview(t);
   if(t.kind==='exam-mock'){const s=subjects.find(x=>x.id===t.sid);return s?openSubjectMock(s,t):say('المادة مش موجودة في المكتبة.')}
   const m=Study24.clamp(t.minutes,1,180,cfg.work)*60000;
   const f=t.fid?mem.get(t.fid):null;
@@ -3443,15 +3444,20 @@ function renderCalendar(){
   $('caldate').value=planDay;if(!$('taskdate').value)$('taskdate').value=planDay;
   $('calrange').textContent=plannerDate(start,{day:'numeric',month:'short'})+' – '+plannerDate(end,{day:'numeric',month:'short',year:'numeric'});
   const exams=plannerEvents(),revisions=Object.entries(revs).filter(([id,r])=>mem.has(id)&&!isArchived(mem.get(id).subj)&&Study24.validDate(r.due)).map(([id,r])=>({kind:'spaced-review',date:r.due,text:'مراجعة · '+base(mem.get(id).name)}));
+  const reservations=[...Study24.examEves(subjects,today)].map(([date,exams])=>({kind:'exam-eve',date,text:examEveTitle(exams)}));
+  const calendarEvents=[...exams,...revisions,...reservations];
   const names=['اتنين','تلات','أربع','خميس','جمعة','سبت','حد'];
   $('caldays').replaceChildren(...Array.from({length:7},(_,i)=>{
-    const d=Study24.shift(start,i),list=Study24.tasksFor(tasks,d,today),up=list.filter(t=>!t.done),events=[...exams,...revisions].filter(e=>e.date===d),kinds=new Set([...up,...events].map(plannerKind)),n=up.length+events.length;
+    const d=Study24.shift(start,i),list=Study24.tasksFor(tasks,d,today),up=list.filter(t=>!t.done),events=calendarEvents.filter(e=>e.date===d),kinds=new Set([...up,...events].map(plannerKind)),n=up.length+events.length;
     const dots=el('span',{className:'day-dots'},...[...kinds].map(kind=>{const dot=el('i',{className:'day-dot'});dot.dataset.kind=kind;return dot}));
     const b=el('button',{type:'button',onclick:()=>setPlanDay(d)},el('span',{className:'day-name',textContent:names[i]}),el('b',{textContent:String(Number(d.slice(-2)))}),dots,el('span',{className:'day-count',textContent:n?(n>99?'99+':String(n)):list.length?'✓':'—'}));b.dataset.today=String(d===today);
     b.setAttribute('aria-pressed',d===planDay);b.setAttribute('aria-label',plannerDate(d)+' · '+n+' مواعيد متبقية');return b;
   }));
-  const events=[...exams,...revisions].filter(t=>t.date===planDay);
-  $('calevents').replaceChildren(...events.map(t=>agendaRow(t,t.kind==='actual-exam'?'امتحان حقيقي':'مراجعة مجدولة')));
+  const events=calendarEvents.filter(t=>t.date===planDay);
+  $('calevents').replaceChildren(...events.map(t=>agendaRow(t,t.kind==='actual-exam'?'امتحان حقيقي':t.kind==='exam-eve'?'الوقت المقترح مخصص للمواد دي':'مراجعة مجدولة')));
+}
+function examEveTitle(exams){
+  return 'قبل الامتحان · '+[...exams.values()].map(e=>e.subjectName).join('، ');
 }
 function planUnits(){
   const today=day(),result=Study24.examPrepUnits(subjects,{today,minutes:planSettings.minutes,work:cfg.work,existing:tasks});
@@ -3494,9 +3500,20 @@ function planEntry(t,manual=false){
 }
 function planDayCard(d,list,manual,events,result){
   const used=result.used.get(d)||0,capacity=planSettings.minutes,free=Math.max(0,capacity-used),over=used>capacity;
-  const head=el('div',{className:'plan-day-head'},el('div',{},el('b',{textContent:plannerDate(d)}),el('small',{textContent:d===day()?'النهارده':events.length?'يوم امتحان':list.length+manual.length?'يوم مذاكرة':'يوم بدون مهام'})));
+  const exams=result.eve.get(d);
+  const status=exams?examEveTitle(exams):d===day()?'النهارده':events.length?'يوم امتحان':list.length+manual.length?'يوم مذاكرة':'يوم بدون مهام';
+  const head=el('div',{className:'plan-day-head'},el('div',{},el('b',{textContent:plannerDate(d)}),el('small',{textContent:status,dir:'auto'})));
   const card=el('section',{className:'plan-day'},head);
-  if(!list.length&&!manual.length&&!events.length){card.append(el('p',{className:'plan-day-empty',textContent:planSettings.days.includes(new Date(d+'T12:00:00').getDay())?'لا توجد مهام مقترحة':'راحة · يوم غير مخصص للمذاكرة'}));return card}
+  if(exams){
+    card.dataset.examEve=d;
+    if(exams.size>1)card.append(el('p',{className:'plan-day-empty',textContent:'في أكتر من مادة امتحانها بكرة. وقت المذاكرة المتاح متقسم بينهم.'}));
+    if(manual.some(t=>!exams.has(t.sid)))card.append(el('p',{className:'plan-day-empty',textContent:'في مهام يدوية خارج مواد الامتحان. هتفضل في مواعيدها.'}));
+  }
+  if(!list.length&&!manual.length&&!events.length){
+    const empty=exams&&used>=capacity?'وقت المذاكرة لليوم اتغطّى.':exams||planSettings.days.includes(new Date(d+'T12:00:00').getDay())?'لا توجد مهام مقترحة':'راحة · يوم غير مخصص للمذاكرة';
+    card.append(el('p',{className:'plan-day-empty',textContent:empty}));
+    return card;
+  }
   if(list.length||manual.length){
     const load=el('div',{className:'plan-day-load'},el('div',{className:'plan-load-label'},el('span',{textContent:dur(used)+' من '+dur(capacity)}),el('span',{textContent:over?'تجاوز الوقت':free?'متاح '+dur(free):'ممتلئ'})),plannerMeter(used/capacity*100,'الوقت المخطط لليوم'));load.dataset.over=String(over);card.append(load)
   }
@@ -3515,16 +3532,16 @@ function renderPlanPreview(){
   const scheduled=group(result.scheduled),kept=group(manual),examDays=group(events);
   $('planpreview').replaceChildren(...Array.from({length:7},(_,i)=>{const d=Study24.shift(from,i);return planDayCard(d,scheduled.get(d)||[],kept.get(d)||[],examDays.get(d)||[],result)}));
 }
-const suggestPlan=()=>Study24.makePlan(planUnits(),{today:day(),minutes:planSettings.minutes,days:planSettings.days,existing:tasks});
+const suggestPlan=()=>Study24.makePlan(planUnits(),{today:day(),minutes:planSettings.minutes,days:planSettings.days,subjects,existing:tasks});
 function buildPlan(){
   planSettings.minutes=Study24.clamp($('planminutes').value,15,720,120);$('planminutes').value=planSettings.minutes;save('study24plan',planSettings);
   if(!planSettings.days.length){invalidatePlan();$('planmsg').textContent='اختار يوم مذاكرة واحد على الأقل.';return}
   const result=suggestPlan();
   pendingPlan=result;planPage=0;
-  const reviews=result.scheduled.filter(t=>t.kind==='exam-review').length,mocks=result.scheduled.filter(t=>t.kind==='exam-mock').length;
+  const reviews=result.scheduled.filter(isExamReview).length,mocks=result.scheduled.filter(t=>t.kind==='exam-mock').length;
   const stats=[['study',result.scheduled.length,'مهمة مقترحة'],['review',reviews,'مراجعات امتحان'],['mock',mocks,'امتحانات تدريبية'],['exam',result.unscheduled.length,'لم تُجدول']];
   $('planstats').replaceChildren(...stats.map(([kind,n,title])=>{const node=el('div',{className:'plan-stat'},el('b',{textContent:String(n)}),el('small',{textContent:title}));node.dataset.kind=kind;return node}));$('planstats').hidden=false;
-  $('planmsg').textContent=result.scheduled.length?'راجع الأسابيع قبل الاعتماد. الوقت يشمل المهام اليدوية الحالية.':'مفيش مهام جديدة مناسبة للوقت الحالي.';
+  $('planmsg').textContent=result.eve.size?'اليوم اللي قبل الامتحان مخصص لمادته، حتى لو كان يوم راحة. المهام اليدوية هتفضل في مواعيدها.':result.scheduled.length?'راجع الأسابيع قبل الاعتماد. الوقت يشمل المهام اليدوية الحالية.':'مفيش مهام جديدة مناسبة للوقت الحالي.';
   const issues=$('planissues');issues.hidden=!result.unscheduled.length;issues.open=false;issues.querySelector('summary').textContent=result.unscheduled.length+' مهمة مش هتلحق في الوقت المتاح';issues.querySelector('ul').replaceChildren(...result.unscheduled.slice(0,100).map(t=>el('li',{textContent:[t.text,videoPlanNote(t),dur(t.minutes),'آخر يوم '+plannerDate(t.deadline,{day:'numeric',month:'short'})].filter(Boolean).join(' · ')})),...(result.unscheduled.length>100?[el('li',{textContent:'و'+(result.unscheduled.length-100)+' مهام أخرى'})]:[]));
   $('planapply').hidden=!result.scheduled.length;renderPlanPreview();
 }
@@ -3853,6 +3870,7 @@ $('studyremind').onchange=$('studyremindtime').onchange=()=>{opt.studyRemind=$('
 for(const b of $('focuspresets').querySelectorAll('button'))b.onclick=()=>{cfg.work=+b.dataset.work;cfg.brk=+b.dataset.break;$('work').value=cfg.work;$('brk').value=cfg.brk;save('cfg',cfg);summary();invalidatePlan();for(const x of $('focuspresets').querySelectorAll('button'))x.setAttribute('aria-pressed',x===b)};
 /* what's new: shown once after an update. Every release adds its own entry at the top (make.py checks this) */
 const NEWS=[
+  ['0.25.2',['الجدول المقترح بيخصص اليوم اللي قبل الامتحان لمادته، ويقسم الوقت بين المواد لو امتحاناتها في نفس اليوم']],
   ['0.25.1',['الجدول بيميز الفيديوهات والمحاضرات ويجمع بينهم حسب محتوى المادة','الفيديوهات الطويلة بتتوزع حسب مدتها والوقت المتاح، وتقدر تضبط المدة من موادي']],
   ['0.25.0',['تاب المساعد بتصميم جديد وسياق اختياري لكل مادة','ردود تدريجية مع إيقاف وإعادة المحاولة وإملاء وقراءة صوتية','حفظ المحادثات والمرفقات بدون الحدود القديمة ودمجها في النسخ الاحتياطية','مراجع للصفحات المتاحة، ملخصات ومهام وكروت واختبارات بعد تأكيدك','اختبارات تكيفية حسب نتائجك السابقة وإدارة أفضل للطلبات والاستهلاك']],
   ['0.24.0',['تقويم المهام والامتحانات وجدول مذاكرة محلي تلقائي','مراجعات قبل الامتحانات وامتحانات تدريبية شاملة من محاضرات المادة','عرض أسبوعي واضح للجدول مع مؤشرات الوقت والإنجاز والفلاتر','بحث المكتبة والمفضلة والأرشيف وسلة المحذوفات','ترتيب المواد حسب أقرب امتحان وحفظ اختيار الترتيب','استكمال القراءة وسجل الجلسات ومراجعة الكروت حسب المستوى','أدوات قراءة جديدة ودمج النسخ الاحتياطية بدون استبدال البيانات الحالية']],

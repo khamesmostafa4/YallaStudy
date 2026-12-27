@@ -60,7 +60,7 @@ async function test() {
       const reply='Derivative explanation [S1]\n\n| Step | Result |\n|---|---|\n| 1 | 2 |\n\n'+String.fromCharCode(96).repeat(3)+'yallastudy-action\n'+JSON.stringify({type:'tasks',sid:'math',items:[{text:'Assistant reviewed task',date:new Date().toISOString().slice(0,10),minutes:25}]})+'\n'+String.fromCharCode(96).repeat(3);
       const chunk=provider==='gemini'?{candidates:[{content:{parts:[{text:reply}]},finishReason:'STOP'}],usageMetadata:{promptTokenCount:20,candidatesTokenCount:10,totalTokenCount:30}}:{choices:[{delta:{content:reply},finish_reason:'stop'}],usage:{prompt_tokens:20,completion_tokens:10,total_tokens:30}};
       setTimeout(()=>{if(!window.mockCancelled.includes(rid)){window.__aiChunk(rid,JSON.stringify(chunk));window.__aiDone(rid,200,'{}')}},650);
-    },aiCancel(rid){window.mockCancelled.push(rid)},saveBegin(){window.backupRaw=''},saveChunk(data){window.backupRaw+=atob(data)},saveEnd(){window.__saved(true)},hasSecret(){return true},lock(){},unlock(){},version(){return '0.25.1-preview'},ytGet(){},setReminder(){}};
+    },aiCancel(rid){window.mockCancelled.push(rid)},saveBegin(){window.backupRaw=''},saveChunk(data){window.backupRaw+=atob(data)},saveEnd(){window.__saved(true)},hasSecret(){return true},lock(){},unlock(){},version(){return '0.25.2-preview'},ytGet(){},setReminder(){}};
 
     window.WebSocket=class{close(){}};
     window.launchStates=[];
@@ -74,7 +74,7 @@ async function test() {
       localStorage.setItem('user',JSON.stringify({name:'طالب',f:false}));
       localStorage.setItem('subjects',JSON.stringify([{id:'math',name:'الرياضيات واختبار مادة طويلة للغاية',exam:(()=>{const d=new Date();d.setDate(d.getDate()+2);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')})(),exams:[{id:'final',title:'فاينل',date:(()=>{const d=new Date();d.setDate(d.getDate()+10);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')})()}]}]));
       localStorage.setItem('stats',JSON.stringify({days:{[new Date().toLocaleDateString('en-CA')]:45},count:3}));
-      localStorage.setItem('seenv',JSON.stringify('0.25.1'));
+      localStorage.setItem('seenv',JSON.stringify('0.25.2'));
       localStorage.setItem('chats',JSON.stringify(Array.from({length:52},(_,i)=>({id:'legacy-'+i,title:'Legacy '+i,ts:Date.now()-i,msgs:Array.from({length:i===0?65:1},(_,j)=>({role:j%2?'ai':'user',text:'Old message '+j,fn:[]}))}))));
       localStorage.setItem('chatcur',JSON.stringify('legacy-0'));
     }
@@ -175,6 +175,7 @@ async function test() {
   await click('[data-t="planner"]');await click('#smartplan summary');
   await click('#planbuild');
   assert(await run("document.getElementById('planpreview').textContent.includes('مراجعة شاملة') && document.getElementById('planpreview').textContent.includes('امتحان تدريبي')"));
+  assert(await run("document.querySelector('#planpreview [data-exam-eve]')?.textContent.includes('مراجعة ليلة الامتحان')"));
   assert.equal(await run('window.mockRequests.length'),0,'AI request should not happen when planning');
   assert(await visible('#planweeknav'));
   assert(await run("getComputedStyle(document.getElementById('planpreview')).maxHeight==='none' && getComputedStyle(document.querySelector('#planpreview .plan-day')).borderTopLeftRadius==='15px' && document.querySelector('#caldays button').getBoundingClientRect().height>=76"),'Planner styles not applied after the legacy styles');
@@ -192,8 +193,14 @@ async function test() {
   await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
 
   await click('#planapply');
-  const date=await run(`(() => {const ts=JSON.parse(localStorage.getItem('tasks'));const review=ts.find(t=>t.kind==='exam-review'),mock=ts.find(t=>t.kind==='exam-mock');return {review:review.date,mock:mock.date,exam:mock.examDate,manual:ts.some(t=>t.text==='راجع المحاضرة'&&t.done)}})()`);
+  const date=await run(`(() => {
+    const ts=JSON.parse(localStorage.getItem('tasks')),review=ts.find(t=>t.kind==='exam-review'),mock=ts.find(t=>t.kind==='exam-mock');
+    const eve=ts.filter(t=>t.date===mock.date&&t.auto);
+    return {review:review.date,mock:mock.date,exam:mock.examDate,manual:ts.some(t=>t.text==='راجع المحاضرة'&&t.done),
+      eveOnly:eve.every(t=>t.sid==='math'),eveMinutes:eve.reduce((n,t)=>n+t.minutes,0),dailyMinutes:Number(document.getElementById('planminutes').value)};
+  })()`);
   assert(date.manual);assert(date.review<date.mock&&date.mock<date.exam);
+  assert(date.eveOnly);assert.equal(date.eveMinutes,date.dailyMinutes);
   assert(await visible('#tasksummary'));
   assert(await run("document.querySelector('#tasksummary [role=progressbar]')!==null"));
   await click('#taskfilters [data-filter="done"]');
