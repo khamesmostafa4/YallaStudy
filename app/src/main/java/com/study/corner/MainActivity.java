@@ -302,6 +302,12 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int req, int result, Intent data) {
+        if (req == DICTATION_REQUEST) {
+            java.util.ArrayList<String> values = result == RESULT_OK && data != null ? data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS) : null;
+            String text = values != null && !values.isEmpty() ? values.get(0) : "";
+            js("window.__aiVoice&&window.__aiVoice(" + (!text.isEmpty()) + "," + JSONObject.quote(text) + ")");
+            return;
+        }
         if (req == 3) {
             if (result == RESULT_OK && data != null && data.getData() != null) writeBackup(data.getData());
             else { backupFile().delete(); js("window.__saved&&window.__saved(false)"); }
@@ -326,7 +332,10 @@ public class MainActivity extends Activity {
     }
 
     @JavascriptInterface public boolean pdfHas(String id) {
-        return pdfFile(id, ".pdf").exists();
+        File f = pdfFile(id, ".pdf");
+        if (!f.isFile()) return false;
+        f.setLastModified(System.currentTimeMillis());
+        return true;
     }
 
     @JavascriptInterface public void pdfBegin(String id) {
@@ -342,16 +351,31 @@ public class MainActivity extends Activity {
     }
 
     @JavascriptInterface public void pdfEnd(String id) {
-        pdfFile(id, ".tmp").renameTo(pdfFile(id, ".pdf"));
+        File dst = pdfFile(id, ".pdf");
+        if (!pdfFile(id, ".tmp").renameTo(dst)) throw new IllegalStateException("PDF cache write failed");
+        File[] files = getCacheDir().listFiles(f -> f.isFile() && f.getName().endsWith(".pdf"));
+        if (files != null) {
+            java.util.Arrays.sort(files, java.util.Comparator.comparingLong(File::lastModified));
+            long total = 0; for (File f : files) total += f.length();
+            for (File f : files) {
+                if (total <= 128L * 1024 * 1024) break;
+                if (!f.equals(dst)) { long len=f.length(); if (f.delete()) total-=len; }
+            }
+        }
     }
+
+    @JavascriptInterface public void pdfCancel(String id) { pdfFile(id, ".tmp").delete(); }
+    @JavascriptInterface public void pdfRemove(String id) { pdfCancel(id); pdfFile(id, ".pdf").delete(); }
 
     // Android's own PDF engine draws the page; path is pdf/<id>/<page>?w=<pixels>
     private synchronized WebResourceResponse renderPage(Uri url) {
         try (ParcelFileDescriptor fd = ParcelFileDescriptor.open(pdfFile(url.getPathSegments().get(1), ".pdf"), ParcelFileDescriptor.MODE_READ_ONLY);
              PdfRenderer pdf = new PdfRenderer(fd);
              PdfRenderer.Page page = pdf.openPage(Integer.parseInt(url.getPathSegments().get(2)) - 1)) {
-            int w = Integer.parseInt(url.getQueryParameter("w"));
-            int h = Math.round((float) w * page.getHeight() / page.getWidth());
+            int w = Math.max(32, Math.min(2400, Integer.parseInt(url.getQueryParameter("w"))));
+            int h = Math.max(1, Math.round((float) w * page.getHeight() / page.getWidth()));
+            double scale = Math.min(1, Math.min(4096.0 / h, Math.sqrt(5_000_000.0 / ((double) w * h))));
+            w = Math.max(1, (int)(w*scale)); h = Math.max(1, (int)(h*scale));
             Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
             bmp.eraseColor(Color.WHITE);
             page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
@@ -359,12 +383,15 @@ public class MainActivity extends Activity {
             bmp.compress(Bitmap.CompressFormat.PNG, 100, out);
             bmp.recycle();
             return new WebResourceResponse("image/png", null, new ByteArrayInputStream(out.toByteArray()));
-        } catch (Exception e) {
+        } catch (Exception | OutOfMemoryError e) {
             return new WebResourceResponse("text/plain", "utf-8", null);
         }
     }
 
     @Override protected void onDestroy() {
+        assistantTransport.close();
+        speakPending = null;
+        if (speaker != null) { speaker.stop(); speaker.shutdown(); speaker = null; }
         if (current == this) current = null;
         if (picker != null) {
             picker.onReceiveValue(null);
@@ -384,6 +411,10 @@ public class MainActivity extends Activity {
         visible = false;
         Reminder.schedule(this);
         super.onPause();
+    }
+
+    @JavascriptInterface public void setStudyReminders(String json) {
+        runOnUiThread(() -> Reminder.setStudyReminders(this, json));
     }
 
     @JavascriptInterface public void setReminder(int hours) {
@@ -585,61 +616,74 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    // sends one question to Gemini or OpenAI with the user's own key; the web page builds the body
-    private static String[] httpPost(String provider, String key, String model, String body) throws IOException {
-        String u;
-        if ("gemini".equals(provider)) {
-            if (!model.matches("[A-Za-z0-9._-]{1,60}")) throw new IOException("bad model");
-            u = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
-        } else if ("openai".equals(provider)) {
-            u = "https://api.openai.com/v1/chat/completions";
-        } else {
-            throw new IOException("bad provider");
+    private final AssistantTransport assistantTransport = new AssistantTransport(this, new AssistantTransport.Listener() {
+        @Override public void chunk(String id, String json) {
+            js("window.__aiChunk&&window.__aiChunk(" + JSONObject.quote(id) + "," + JSONObject.quote(json) + ")");
         }
-        String k = key.replaceAll("[^\\x21-\\x7E]", "");
-        byte[] data = body.getBytes("UTF-8");
-        HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
-        c.setRequestMethod("POST");
-        c.setDoOutput(true);
-        c.setConnectTimeout(15000);
-        c.setReadTimeout(120000);
-        c.setFixedLengthStreamingMode(data.length);
-        c.setRequestProperty("Content-Type", "application/json");
-        if ("gemini".equals(provider)) c.setRequestProperty("x-goog-api-key", k);
-        else c.setRequestProperty("Authorization", "Bearer " + k);
-        try (OutputStream o = c.getOutputStream()) {
-            o.write(data);
+        @Override public void done(String id, int status, String text) {
+            js("window.__aiDone&&window.__aiDone(" + JSONObject.quote(id) + "," + status + "," + JSONObject.quote(text) + ")");
         }
-        int status = c.getResponseCode();
-        InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
-        ByteArrayOutputStream buf = new ByteArrayOutputStream();
-        if (in != null) {
-            try (InputStream i = in) {
-                byte[] b = new byte[16384];
-                int n;
-                while ((n = i.read(b)) > 0 && buf.size() < 8000000) buf.write(b, 0, n);
-            }
-        }
-        return new String[]{String.valueOf(status), buf.toString("UTF-8")};
-    }
+    });
 
     @JavascriptInterface public void aiPost(String provider, String key, String model, String body, String reqId) {
-        new Thread(() -> {
-            String status;
-            String text;
+        assistantTransport.request(provider, model, body, reqId, false);
+    }
+    @JavascriptInterface public void aiStream(String provider, String model, String body, String reqId) {
+        assistantTransport.request(provider, model, body, reqId, true);
+    }
+    @JavascriptInterface public void aiCancel(String reqId) { assistantTransport.cancel(reqId); }
+    @JavascriptInterface public void aiModels(String provider,String reqId) { assistantTransport.models(provider,reqId); }
+
+    private android.speech.tts.TextToSpeech speaker;
+    private boolean speakerReady;
+    private String speakPending;
+    private static final int DICTATION_REQUEST = 26;
+    @JavascriptInterface public void aiCopy(String text) {
+        if (text == null) return;
+        runOnUiThread(() -> {
+            android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+            if(clipboard!=null)clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YallaStudy",text));
+        });
+    }
+    @JavascriptInterface public void aiDictate(String language) {
+        runOnUiThread(() -> {
             try {
-                String[] r = httpPost(provider, CredentialVault.get(this, provider), model, body);
-                status = r[0];
-                text = r[1];
-            } catch (Exception e) {
-                status = "0";
-                text = String.valueOf(e.getMessage());
-            }
-            final String s = status;
-            final String t = text;
-            runOnUiThread(() -> web.evaluateJavascript(
-                "window.__aiDone(" + JSONObject.quote(reqId) + "," + s + "," + JSONObject.quote(t) + ")", null));
-        }).start();
+                Intent intent = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                intent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                intent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "en-US".equals(language) ? "en-US" : "ar-EG");
+                intent.putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+                startActivityForResult(intent, DICTATION_REQUEST);
+            } catch (Exception e) { js("window.__aiVoice&&window.__aiVoice(false,'')"); }
+        });
+    }
+    @JavascriptInterface public void aiSpeak(String text) {
+        runOnUiThread(() -> {
+            if (text == null || text.trim().isEmpty()) return;
+            speakPending = text.substring(0, Math.min(text.length(), 20000));
+            if (speaker == null) {
+                speaker = new android.speech.tts.TextToSpeech(this, status -> runOnUiThread(() -> {
+                    speakerReady = status == android.speech.tts.TextToSpeech.SUCCESS;
+                    if (speakerReady) speakAssistant(); else {
+                        speakPending = null;
+                        js("window.__aiTtsError&&window.__aiTtsError()");
+                    }
+                }));
+            } else if (speakerReady) speakAssistant();
+        });
+    }
+    private void speakAssistant() {
+        if (!speakerReady || speaker == null || speakPending == null) return;
+        String text = speakPending; speakPending = null;
+        java.util.Locale lang = text.matches("(?s).*[\u0600-\u06ff].*") ? new java.util.Locale("ar","EG") : java.util.Locale.US;
+        if (speaker.setLanguage(lang) < 0) { js("window.__aiTtsError&&window.__aiTtsError()"); return; }
+        speaker.stop();
+        for (int start = 0; start < text.length(); start += 3000) {
+            String part = text.substring(start, Math.min(text.length(),start+3000));
+            speaker.speak(part, android.speech.tts.TextToSpeech.QUEUE_ADD, null, "ys-" + start);
+        }
+    }
+    @JavascriptInterface public void aiStopSpeaking() {
+        runOnUiThread(() -> { speakPending = null; if (speaker != null) speaker.stop(); });
     }
 
     @JavascriptInterface public String version() {

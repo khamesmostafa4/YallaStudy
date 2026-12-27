@@ -11,7 +11,7 @@ const ctx=vm.createContext({
   localStorage:{get length(){return local.size},key:i=>[...local.keys()][i],
     getItem:k=>local.get(k),clear:()=>local.clear(),setItem(k,v){if(v==='over-quota')throw Error('quota');local.set(k,v)}},
   cfg:{per:5,brk:5,long:15}, tasks:[],stats:{count:0},navigator:{},
-  run(){},paint(){},saveTasks(){},persist(){},unlockScreen(){},beep(){},snapshot(){},addMin(){},day(){return 'today'},pos:{}
+  markLog(){},run(){},paint(){},saveTasks(){},persist(){},unlockScreen(){},beep(){},snapshot(){},addMin(){},day(){return 'today'},pos:{}
 });
 const exec=src=>vm.runInContext(src,ctx);
 for(const file of ['storage.js','private-room.js','progress.js']){
@@ -52,6 +52,10 @@ async function test(){
   assert.equal(local.get('user'),previous);assert.equal(files.get('a'),file);
   await ctx.restoreAll([{id:'b'}],{user:'new'});
   assert.equal(local.get('user'),'new');assert.deepEqual([...files.keys()],['b']);
+  await ctx.restoreAll([{id:'c'}],{user:'new'},true);
+  assert.deepEqual([...files.keys()],['b','c']);
+  await assert.rejects(ctx.restoreAll([{id:'b'}],{user:'overwrite'},true));
+  assert.equal(local.get('user'),'new');assert.deepEqual([...files.keys()],['b','c']);
   console.log('PASS: progress, completion, task, quiz, private rooms, storage failure and restore rollback');
 }
 test().catch(e=>{console.error(e);process.exitCode=1});

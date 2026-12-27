@@ -44,13 +44,14 @@ function replacePreferences(data) {
   localStorage.clear();
   for (const [key,value] of Object.entries(data)) localStorage.setItem(key,value);
 }
-async function restoreAll(files, next) {
+async function restoreAll(files, next, merge=false) {
   const previous = preferences();
   await store('readwrite', table => table.add({id:journalId,previous}));
   try {
     replacePreferences(next);
     await store('readwrite', table => {
-      table.clear();
+      if(!merge)table.clear();
+      else table.delete(journalId);
       for (const file of files) table.add(file);
     });
   } catch (error) {
