@@ -36,6 +36,27 @@ const moved=S.makePlan(prep.filter(t=>t.sid==='math'&&t.examId==='main'),{today,
 assert.equal(moved.scheduled.find(x=>x.kind==='exam-review').date,today);
 assert.equal(moved.scheduled.find(x=>x.kind==='exam-mock').date,'2026-12-28');
 
+assert.equal(S.videoSeconds('١:١٥:١٠'),4510);
+assert.equal(S.videoSeconds('2:70'),0);
+assert.equal(S.videoTime(4510),'1:15:10');
+const video={key:'video',videoId:'long',sid:'videos',videoDuration:4510,videoRanges:[[0,4510]],minutes:76,
+  deadline:'2026-12-29',priority:1,order:0};
+const nextVideo={...video,key:'next',videoId:'next',videoDuration:540,videoRanges:[[0,540]],minutes:9,order:1};
+const videoOptions={today,minutes:30,days:[0,1,2,6],existing:[{date:today,minutes:10}]};
+const timed=S.makePlan([video,nextVideo],videoOptions);
+assert.deepEqual(timed.scheduled.filter(t=>t.videoId==='long').map(t=>[t.videoStart,t.videoEnd,t.minutes]),
+  [[0,1200,20],[1200,3000,30],[3000,4510,26]]);
+assert(timed.scheduled.at(-1).date>=timed.scheduled.at(-2).date);
+assert([...timed.used.values()].every(n=>n<=30));
+const afterReplan=S.remainingVideoRanges(4510,[{videoStart:0,videoEnd:1200},{videoStart:1100,videoEnd:1800}]);
+assert.deepEqual(afterReplan,[[1800,4510]]);
+const tooLittle=S.makePlan([{...video,videoRanges:afterReplan,deadline:today}],videoOptions);
+assert.deepEqual(tooLittle.scheduled.map(t=>[t.videoStart,t.videoEnd]),[[1800,3000]]);
+assert.deepEqual(tooLittle.unscheduled.map(t=>[t.videoStart,t.videoEnd]),[[3000,4510]]);
+const whole=S.makePlan([nextVideo],{...videoOptions,existing:[{date:today,minutes:25}]});
+assert.equal(whole.scheduled[0].date,'2026-12-27');
+assert.equal(whole.scheduled[0].key,'next');
+
 assert.equal(S.tasksFor([{date:'2026-12-25',done:false},{date:'2026-12-25',done:true}],today,today).length,1);
 assert(S.matches('احمد','أحْمَد'));assert.equal(S.examList({exam:'2026-12-29',exams:[{date:today}]}).length,2);
 const item={q:'Q',opts:['A'],a:0},f={manualCards:[item],quizzes:[{items:[item]}]};

@@ -569,7 +569,7 @@ public class MainActivity extends Activity {
         "https://www.youtube.com/feeds/videos.xml?playlist_id="
     };
 
-    private static String httpGet(String u, boolean cut) throws IOException {
+    private static String httpGet(String u, boolean cut, boolean videoMetadata) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
         c.setConnectTimeout(10000);
         c.setReadTimeout(20000);
@@ -584,6 +584,24 @@ public class MainActivity extends Activity {
             while ((n = in.read(b)) > 0 && buf.size() < 8000000) buf.write(b, 0, n);
         }
         String s = buf.toString("UTF-8");
+        if (videoMetadata) {
+            int marker = s.indexOf("var ytInitialPlayerResponse");
+            if (marker < 0) return "";
+            int start = s.indexOf('{', marker);
+            int end = s.indexOf("</script>", marker);
+            if (start < 0 || end <= start) return "";
+            try {
+                JSONObject player = new JSONObject(s.substring(start, end));
+                JSONObject details = player.optJSONObject("videoDetails");
+                if (details == null || details.optBoolean("isLive")) return "";
+                return new JSONObject()
+                    .put("id", details.optString("videoId"))
+                    .put("seconds", details.optLong("lengthSeconds"))
+                    .toString();
+            } catch (org.json.JSONException e) {
+                return "";
+            }
+        }
         if (cut) {
             int i = s.indexOf("var ytInitialData");
             if (i < 0) i = s.indexOf("ytInitialData\"]");
@@ -595,7 +613,8 @@ public class MainActivity extends Activity {
     }
 
     @JavascriptInterface public void ytGet(String url, String reqId, boolean cut) {
-        boolean allowed = false;
+        boolean videoMetadata = url.matches("https://www\\.youtube\\.com/watch\\?v=[A-Za-z0-9_-]{11}");
+        boolean allowed = videoMetadata;
         for (String p : GET_OK) if (url.startsWith(p)) allowed = true;
         final boolean go = allowed;
         new Thread(() -> {
@@ -603,7 +622,7 @@ public class MainActivity extends Activity {
             boolean good;
             try {
                 if (!go) throw new IOException("blocked");
-                out = httpGet(url, cut);
+                out = httpGet(url, cut, videoMetadata);
                 good = true;
             } catch (Exception e) {
                 out = String.valueOf(e.getMessage());

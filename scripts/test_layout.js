@@ -60,7 +60,7 @@ async function test() {
       const reply='Derivative explanation [S1]\n\n| Step | Result |\n|---|---|\n| 1 | 2 |\n\n'+String.fromCharCode(96).repeat(3)+'yallastudy-action\n'+JSON.stringify({type:'tasks',sid:'math',items:[{text:'Assistant reviewed task',date:new Date().toISOString().slice(0,10),minutes:25}]})+'\n'+String.fromCharCode(96).repeat(3);
       const chunk=provider==='gemini'?{candidates:[{content:{parts:[{text:reply}]},finishReason:'STOP'}],usageMetadata:{promptTokenCount:20,candidatesTokenCount:10,totalTokenCount:30}}:{choices:[{delta:{content:reply},finish_reason:'stop'}],usage:{prompt_tokens:20,completion_tokens:10,total_tokens:30}};
       setTimeout(()=>{if(!window.mockCancelled.includes(rid)){window.__aiChunk(rid,JSON.stringify(chunk));window.__aiDone(rid,200,'{}')}},650);
-    },aiCancel(rid){window.mockCancelled.push(rid)},saveBegin(){window.backupRaw=''},saveChunk(data){window.backupRaw+=atob(data)},saveEnd(){window.__saved(true)},hasSecret(){return true},lock(){},unlock(){},version(){return '0.25.0-preview'},ytGet(){},setReminder(){}};
+    },aiCancel(rid){window.mockCancelled.push(rid)},saveBegin(){window.backupRaw=''},saveChunk(data){window.backupRaw+=atob(data)},saveEnd(){window.__saved(true)},hasSecret(){return true},lock(){},unlock(){},version(){return '0.25.1-preview'},ytGet(){},setReminder(){}};
 
     window.WebSocket=class{close(){}};
     window.launchStates=[];
@@ -74,7 +74,7 @@ async function test() {
       localStorage.setItem('user',JSON.stringify({name:'طالب',f:false}));
       localStorage.setItem('subjects',JSON.stringify([{id:'math',name:'الرياضيات واختبار مادة طويلة للغاية',exam:(()=>{const d=new Date();d.setDate(d.getDate()+2);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')})(),exams:[{id:'final',title:'فاينل',date:(()=>{const d=new Date();d.setDate(d.getDate()+10);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')})()}]}]));
       localStorage.setItem('stats',JSON.stringify({days:{[new Date().toLocaleDateString('en-CA')]:45},count:3}));
-      localStorage.setItem('seenv',JSON.stringify('0.25.0'));
+      localStorage.setItem('seenv',JSON.stringify('0.25.1'));
       localStorage.setItem('chats',JSON.stringify(Array.from({length:52},(_,i)=>({id:'legacy-'+i,title:'Legacy '+i,ts:Date.now()-i,msgs:Array.from({length:i===0?65:1},(_,j)=>({role:j%2?'ai':'user',text:'Old message '+j,fn:[]}))}))));
       localStorage.setItem('chatcur',JSON.stringify('legacy-0'));
     }
@@ -290,6 +290,44 @@ async function test() {
   assert(await run("JSON.parse(localStorage.getItem('subjects')).some(s=>s.name==='برمجة') && JSON.parse(localStorage.getItem('tasks'))[0].done"),'Data lost on relaunch');
   assert(await run("document.getElementById('libsort').value==='exam'"),'Sort preference lost on relaunch');
   await click('[data-t=chat]');assert(await run("document.getElementById('aimsgs').textContent.includes('Derivative explanation')"),'Assistant history lost on relaunch');
+  await run(`(() => {
+    subjects.push({id:'video-only',name:'Videos only'},{id:'lecture-only',name:'Lectures only'});
+    const file=subLectures(subjects.find(s=>s.id==='math'))[0];
+    mem.set('planner-lecture',{...file,id:'planner-lecture',subj:'lecture-only'});
+    vids=[
+      {key:'video:aaaabbbbccc',id:'aaaabbbbccc',kind:'video',title:'Long lesson',subj:'video-only',items:[{id:'aaaabbbbccc',t:'Long lesson',d:'1:15:10'}]},
+      {key:'video:ddddeeeefff',id:'ddddeeeefff',kind:'video',title:'Short lesson',subj:'math',items:[{id:'ddddeeeefff',t:'Short lesson',d:'12:30'}]},
+      {key:'video:gggghhhhiii',id:'gggghhhhiii',kind:'video',title:'Unknown duration',subj:'video-only',items:[{id:'gggghhhhiii',t:'Unknown duration',d:''}]}
+    ];
+    render();return true;
+  })()`);
+  assert(await run(`(() => {
+    const units=planUnits();
+    const kinds=id=>[...new Set(units.filter(t=>t.sid===id&&!prepKind(t)).map(t=>t.videoId?'video':'lecture'))];
+    return kinds('video-only').join() === 'video' && kinds('lecture-only').join() === 'lecture' && kinds('math').join() === 'lecture,video';
+  })()`));
+  await click('[data-t="planner"]');
+  await run("document.getElementById('smartplan').open=true;document.getElementById('planminutes').value='30';true");
+  await click('#planbuild');
+  assert(await run("document.querySelector('#planpreview [data-kind=video]')&&document.getElementById('planpreview').textContent.includes('المدة تقديرية')"));
+  await click('#planapply');
+  const parts=await run("tasks.filter(t=>t.videoId==='aaaabbbbccc').map(t=>[t.videoStart,t.videoEnd,t.minutes])");
+  assert(parts.length>=3);
+  assert.equal(parts[0][0],0);
+  assert.equal(parts.at(-1)[1],4510);
+  assert(parts.every(([from,to,minutes],i)=>minutes<=30&&(!i||from===parts[i-1][1])));
+  assert(await run(`(() => {
+    const parts=tasks.filter(t=>t.videoId==='aaaabbbbccc');
+    parts[0].done=true;
+    const unit=planUnits().find(u=>u.videoId==='aaaabbbbccc');
+    if(unit.videoRanges[0][0]!==parts[0].videoEnd||videoIsDone(vids[0],vids[0].items[0]))return false;
+    Android.ytShow=(top,url)=>{window.playbackUrl=url};Android.ytHide=()=>{};
+    startTask(parts[1]);
+    const url=window.playbackUrl;
+    stop();
+    return new URL(url).searchParams.get('t')===parts[1].videoStart+'s';
+  })()`));
+  console.log('PASS: content-aware plans, video time ranges, estimated duration, split progress, and timestamp playback URL.');
   assert.deepEqual(errors,[]);
   console.log('PASS: browser boot, 5 tabs, RTL layouts at 320/390/768px in light/dark, subject and task persistence, timer and settings.');
   console.log('PASS: launch fade, rapid tab changes, RTL indicator drag/cancel, immediate details close, lite and OS reduced motion, relaunch data integrity.');

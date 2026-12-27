@@ -15,6 +15,32 @@ const Study24=(()=>{
       .sort((a,b)=>a.exam.localeCompare(b.exam)||String(a.s.name||'').localeCompare(String(b.s.name||''),'ar')||a.i-b.i)
       .map(x=>x.s);
   }
+  function videoSeconds(value){
+    if(Number.isSafeInteger(value)&&value>0&&value<=360000)return value;
+    if(typeof value!=='string')return 0;
+    const time=value.trim().replace(/[٠-٩۰-۹]/g,d=>String(d.charCodeAt(0)&15));
+    if(!/^\d{1,4}(?::[0-5]\d){1,2}$/.test(time))return 0;
+    return videoSeconds(time.split(':').reduce((n,part)=>n*60+Number(part),0));
+  }
+  function videoTime(seconds){
+    const h=Math.floor(seconds/3600),m=Math.floor(seconds/60)%60,s=seconds%60;
+    return (h?h+':'+String(m).padStart(2,'0'):String(m))+':'+String(s).padStart(2,'0');
+  }
+  function remainingVideoRanges(duration,tasks){
+    let cursor=0;
+    const ranges=[];
+    for(const task of tasks.filter(t=>Number.isInteger(t.videoStart)&&Number.isInteger(t.videoEnd)&&t.videoStart>=0&&t.videoEnd>t.videoStart).sort((a,b)=>a.videoStart-b.videoStart)){
+      if(task.videoStart>=duration)break;
+      if(task.videoStart>cursor)ranges.push([cursor,task.videoStart]);
+      cursor=Math.max(cursor,Math.min(duration,task.videoEnd));
+    }
+    if(cursor<duration)ranges.push([cursor,duration]);
+    return ranges;
+  }
+  function videoPart(unit,start,end){
+    const {videoRanges,...task}=unit;
+    return {...task,key:start===0&&end===unit.videoDuration?unit.key:`${unit.key}:${start}:${end}`,videoStart:start,videoEnd:end,minutes:Math.ceil((end-start)/60)};
+  }
 
   // Reserve one revision and one practice exam for every dated exam.
   // The stable key includes the date, so rescheduling an exam creates a new
@@ -51,6 +77,7 @@ const Study24=(()=>{
     const regular=units.filter(u=>u.kind!=='exam-review'&&u.kind!=='exam-mock').sort(cmp);
     const dates=Array.from({length:horizon},(_,i)=>shift(today,i));
     const reviewDates=new Map(existing.filter(t=>t.kind==='exam-review'&&(t.done||!t.auto)&&validDate(t.date)).map(t=>[t.prepKey,t.date]));
+    const lastVideoDate=new Map();
     for(const unit of [...prep,...regular]){
       if(seen.has(unit.key))continue;seen.add(unit.key);
       const min=clamp(unit.minutes,1,720,25);
@@ -62,8 +89,32 @@ const Study24=(()=>{
         candidates=[...past,...later];
         if(unit.kind==='exam-mock'&&reviewDates.has(unit.prepKey))candidates=candidates.filter(d=>d>=reviewDates.get(unit.prepKey));
       }
+      if(unit.videoId&&lastVideoDate.has(unit.sid))candidates=candidates.filter(d=>d>=lastVideoDate.get(unit.sid));
+      if(unit.videoDuration){
+        for(const [start,end] of unit.videoRanges){
+          let cursor=start;
+          const whole=candidates.find(d=>d>=(lastVideoDate.get(unit.sid)||today)&&Math.min(180,capacity-(used.get(d)||0))*60>=end-start);
+          for(const d of whole?[whole]:candidates){
+            if(d<(lastVideoDate.get(unit.sid)||today))continue;
+            const available=capacity-(used.get(d)||0);
+            if(available<=0)continue;
+            // Keep each task inside the focus timer's 180-minute ceiling.
+            while(cursor<end&&capacity>(used.get(d)||0)){
+              const seconds=Math.min(180,capacity-(used.get(d)||0))*60;
+              const part=videoPart(unit,cursor,Math.min(end,cursor+seconds));
+              scheduled.push({...part,date:d});
+              used.set(d,(used.get(d)||0)+part.minutes);
+              lastVideoDate.set(unit.sid,d);
+              cursor=part.videoEnd;
+            }
+            if(cursor===end)break;
+          }
+          if(cursor<end)unscheduled.push(videoPart(unit,cursor,end));
+        }
+        continue;
+      }
       const slot=candidates.find(d=>(used.get(d)||0)+min<=capacity);
-      if(slot){used.set(slot,(used.get(slot)||0)+min);scheduled.push({...unit,date:slot,minutes:min});if(unit.kind==='exam-review')reviewDates.set(unit.prepKey,slot)}
+      if(slot){used.set(slot,(used.get(slot)||0)+min);scheduled.push({...unit,date:slot,minutes:min});if(unit.kind==='exam-review')reviewDates.set(unit.prepKey,slot);if(unit.videoId)lastVideoDate.set(unit.sid,slot)}
       else unscheduled.push(unit);
     }
     return {scheduled,unscheduled,used};
@@ -141,6 +192,6 @@ const Study24=(()=>{
     }
     return next;
   }
-  return {clamp,date,validDate,shift,normalize,matches,examList,nextExam,sortSubjectsByExam,examPrepUnits,makePlan,taskDate,tasksFor,cardKey,rateCard,allCards,dueCards,lines,decodeBlob,mergePrefs};
+  return {clamp,date,validDate,shift,normalize,matches,examList,nextExam,sortSubjectsByExam,examPrepUnits,makePlan,videoSeconds,videoTime,remainingVideoRanges,taskDate,tasksFor,cardKey,rateCard,allCards,dueCards,lines,decodeBlob,mergePrefs};
 })();
 if(typeof module!=='undefined')module.exports=Study24;

@@ -224,6 +224,9 @@ input[type=password]{font:inherit;color:var(--ink);background:var(--bg);border:1
 .vrow .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .vr{display:flex;align-items:center;gap:8px}.vr .vrow{flex:1;min-width:0}.vchk{flex:none;margin:0!important;padding:8px 12px;font-size:.82rem}.vchk.ok{background:var(--leafbg);color:var(--leaf);border-color:transparent}.vr.fin .t{opacity:.55;text-decoration:line-through}.prog{margin:6px 0 2px;font-size:.82rem}
 .vlist{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.video-duration{margin-block:4px 8px;color:var(--muted);font-size:.82rem}
+.video-duration .join{margin-block:6px}
+.video-duration .join input{min-width:0}
 .pk{display:flex;flex-direction:column;gap:12px;max-width:560px;margin:auto;text-align:start}
 #vrow{display:flex}#vrow button{font-size:.85rem}
 #signup{max-width:420px;margin:auto;min-height:100dvh;display:flex;flex-direction:column;justify-content:center;gap:14px;padding:24px 20px;text-align:center}
@@ -589,6 +592,8 @@ details.subject.box{border-radius:var(--radius)}
 .planner-legend>span{display:flex;align-items:center;gap:5px}
 .planner-legend .day-dot{width:7px;height:7px}
 [data-kind="study"]{--category:var(--p-study,var(--acc))}
+[data-kind="lecture"]{--category:var(--p-study,var(--acc))}
+[data-kind="video"]{--category:var(--p-mock,#6556b2)}
 [data-kind="review"]{--category:var(--p-review,#a66b1f)}
 [data-kind="mock"]{--category:var(--p-mock,#6556b2)}
 [data-kind="exam"]{--category:var(--p-exam,#c85252)}
@@ -1101,7 +1106,7 @@ function syncNativeBars(){
 syncNativeBars();
 Promise.resolve().then(()=>recoverRestore()).then(function startApp(){
 applyInitialLook();
-const APP_VERSION='0.25.0';
+const APP_VERSION='0.25.1';
 const $=id=>document.getElementById(id);
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
 /* look: light / dark / follow the phone (default), plus a colour palette */
@@ -1572,8 +1577,17 @@ function syncYt(){
 let vids=load('vids',[]),vOpen=new Set(),lastVidMsg='';
 const ytReq=new Map();
 window.__ytDone=(rid,ok,text)=>{const r=ytReq.get(rid);if(r){ytReq.delete(rid);r({ok,text})}};
-function ytGet(url,cut){return new Promise(res=>{const rid=Math.random().toString(36).slice(2);ytReq.set(rid,res);setTimeout(()=>{if(ytReq.delete(rid))res({ok:false,text:'timeout'})},25000);window.Android.ytGet(url,rid,!!cut)})}
-const ytUrl=(id,list)=>`https://m.youtube.com/watch?v=${id}${list?`&list=${list}`:''}`;
+function ytGet(url,cut,timeout=25000){return new Promise(res=>{const rid=Math.random().toString(36).slice(2);ytReq.set(rid,res);setTimeout(()=>{if(ytReq.delete(rid))res({ok:false,text:'timeout'})},timeout);window.Android.ytGet(url,rid,!!cut)})}
+const ytUrl=(id,list,start=0)=>`https://m.youtube.com/watch?v=${id}${list?`&list=${list}`:''}${start?`&t=${start}s`:''}`;
+const itemDuration=v=>Study24.videoSeconds(v.durationSeconds)||Study24.videoSeconds(v.d);
+async function findVideoDuration(id){
+  if(!/^[A-Za-z0-9_-]{11}$/.test(id)||!window.Android?.ytGet)return 0;
+  try{
+    const result=await ytGet('https://www.youtube.com/watch?v='+id,false,6000);
+    const meta=result.ok?JSON.parse(result.text):null;
+    return meta?.id===id?Study24.videoSeconds(meta.seconds):0;
+  }catch{return 0}
+}
 function parseYt(raw){
   let u;try{u=new URL(/^https?:\/\//i.test(raw)?raw:'https://'+raw)}catch{return null}
   const h=u.hostname.replace(/^(www|m|music)\./,''),q=u.searchParams;
@@ -1593,7 +1607,11 @@ function readPlaylist(text,out,meta){
     if(Array.isArray(o)){o.forEach(walk);return}
     if(!o||typeof o!=='object')return;
     const r=o.playlistVideoRenderer;
-    if(r?.videoId){add(r.videoId,tx(r.title),tx(r.lengthText));return}
+    if(r?.videoId){
+      const seconds=Study24.videoSeconds(Number(r.lengthSeconds))||Study24.videoSeconds(tx(r.lengthText));
+      add(r.videoId,tx(r.title),seconds?Study24.videoTime(seconds):'');
+      return;
+    }
     if(o.contentType==='LOCKUP_CONTENT_TYPE_VIDEO'&&o.contentId){add(o.contentId,o.metadata?.lockupMetadataViewModel?.title?.content||'','');return}
     if(o.playlistMetadataRenderer?.title)meta.title=o.playlistMetadataRenderer.title;
     for(const k in o)walk(o[k]);
@@ -1613,8 +1631,14 @@ async function addVideo(rawIn,opts={}){
   if(opts.go)opts.go.disabled=true;note('بجيب الفيديوهات…');
   const out=[],meta={title:''};
   if(p.kind==='video'){
-    const r=await ytGet('https://www.youtube.com/oembed?format=json&url='+encodeURIComponent('https://www.youtube.com/watch?v='+p.id));
-    try{if(r.ok){meta.title=JSON.parse(r.text).title;out.push({id:p.id,t:meta.title,d:''})}else if(/HTTP 401/.test(r.text)){meta.title='فيديو يوتيوب';out.push({id:p.id,t:meta.title,d:''})}}catch{}
+    const [r,seconds]=await Promise.all([
+      ytGet('https://www.youtube.com/oembed?format=json&url='+encodeURIComponent('https://www.youtube.com/watch?v='+p.id)),
+      findVideoDuration(p.id)
+    ]);
+    try{
+      if(r.ok)meta.title=JSON.parse(r.text).title;
+      if(r.ok||seconds||/HTTP 401/.test(r.text))out.push({id:p.id,t:meta.title||'فيديو يوتيوب',d:seconds?Study24.videoTime(seconds):''});
+    }catch{}
   }else{
     const r=await ytGet('https://www.youtube.com/playlist?list='+p.id,true);
     if(r.ok)readPlaylist(r.text,out,meta);
@@ -1623,8 +1647,19 @@ async function addVideo(rawIn,opts={}){
   if(opts.go)opts.go.disabled=false;
   if(!out.length)return note(`مقدرتش أجيب الفيديوهات. ${g('اتأكد','اتأكدي')} من النت، ومن إن البلاي ليست مش Private.`);
   const key=p.kind+':'+p.id,src={key,kind:p.kind,id:p.id,title:meta.title||(p.kind==='list'?'بلاي ليست':'فيديو'),items:out.slice(0,150)};
-  const k=vids.findIndex(x=>x.key===key);src.subj=opts.subj||(k>=0?vids[k].subj:null)||null;if(k>=0){src.done=vids[k].done||[];vids[k]=src}else vids.unshift(src);
-  save('vids',vids);if(opts.input)opts.input.value='';
+  const k=vids.findIndex(x=>x.key===key);
+  src.subj=opts.subj||(k>=0?vids[k].subj:null)||null;
+  if(k>=0){
+    src.done=vids[k].done||[];
+    const oldItems=new Map(vids[k].items.map(item=>[item.id,item]));
+    for(const item of src.items){
+      const prior=oldItems.get(item.id);
+      if(prior?.durationSeconds)item.durationSeconds=prior.durationSeconds;
+      if(!item.d&&prior?.d)item.d=prior.d;
+    }
+    vids[k]=src;
+  }else vids.unshift(src);
+  save('vids',vids);invalidatePlan();if(opts.input)opts.input.value='';
   const done=`اتضاف ${out.length} فيديو${p.kind==='list'&&out.length>=100?' (أول 100 بس)':''}`;note(done);if(opts.subj)say(done);render();return src;
 }
 /* a YouTube link shared from another app: add it, then offer to start a timer with it */
@@ -1670,15 +1705,54 @@ async function handleShared(){
   box.scrollIntoView({behavior:motionAllowed()?'smooth':'auto',block:'center'});
 }
 window.__sharedPing=()=>{if(bootDone)handleShared()};
-const vDoneN=src=>src.items.filter(v=>(src.done||[]).includes(v.id)).length;
-function toggleVid(src,v){const d=src.done||(src.done=[]),i=d.indexOf(v.id);if(i>=0)d.splice(i,1);else d.push(v.id);save('vids',vids);render()}
+const videoTaskMatches=(t,src,v)=>t.videoId===v.id&&(src.subj?t.sid===src.subj:t.videoKey===src.key);
+function videoIsDone(src,v){
+  if((src.done||[]).includes(v.id))return true;
+  const seconds=itemDuration(v),done=tasks.filter(t=>t.done&&videoTaskMatches(t,src,v));
+  return done.some(t=>!Number.isInteger(t.videoStart))||seconds>0&&!Study24.remainingVideoRanges(seconds,done).length;
+}
+const vDoneN=src=>src.items.filter(v=>videoIsDone(src,v)).length;
+function toggleVid(src,v){
+  if(videoIsDone(src,v)){
+    const nextTasks=tasks.map(t=>t.done&&videoTaskMatches(t,src,v)?{...t,done:false}:t);
+    if(!save('tasks',nextTasks))return;
+    tasks=nextTasks;src.done=(src.done||[]).filter(id=>id!==v.id);
+  }else src.done=[...(src.done||[]),v.id];
+  save('vids',vids);invalidatePlan();render();
+}
+function videoDurationEditor(src,v){
+  const details=el('details',{className:'video-duration'},el('summary',{textContent:itemDuration(v)?'تعديل المدة':'المدة غير معروفة'}));
+  details.ontoggle=()=>{
+    if(!details.open||details.childElementCount>1)return;
+    const field=el('input',{type:'text',dir:'ltr',placeholder:'25:30 أو 1:20:00',maxLength:14,value:itemDuration(v)?Study24.videoTime(itemDuration(v)):''});
+    field.setAttribute('aria-label','مدة الفيديو');
+    const status=el('p',{className:'muted',role:'status'});
+    const saveDuration=()=>{
+      const seconds=Study24.videoSeconds(field.value);
+      if(!seconds){status.textContent='اكتب المدة بصيغة دقائق:ثواني أو ساعات:دقائق:ثواني.';return}
+      const previous=v.durationSeconds;v.durationSeconds=seconds;
+      if(!save('vids',vids)){v.durationSeconds=previous;return}
+      invalidatePlan();render();
+    };
+    const fetchDuration=btn('جلب من يوتيوب',async()=>{
+      fetchDuration.disabled=true;
+      const seconds=await findVideoDuration(v.id);
+      fetchDuration.disabled=false;
+      if(seconds){field.value=Study24.videoTime(seconds);status.textContent='المدة اتجابت. اضغط حفظ.'}
+      else status.textContent='يوتيوب ما رجّعش المدة. اكتبها يدويًا.';
+    },'quiet');
+    fetchDuration.hidden=!window.Android?.ytGet;
+    details.append(el('div',{className:'join'},field,btn('حفظ المدة',saveDuration,'quiet')),fetchDuration,status);
+  };
+  return details;
+}
 function sourceNode(src,pick,del,tog){
   const one=src.items.length===1,rows=src.items.map(v=>{
-    const fin=(src.done||[]).includes(v.id);
-    const main=el('button',{type:'button',className:'vrow',onclick:()=>pick(v,src)},el('span',{className:'t',textContent:one?'شغّل الفيديو':(v.t||'فيديو'),dir:'auto'}),el('span',{className:'muted',textContent:v.d||''}));
+    const fin=videoIsDone(src,v),seconds=itemDuration(v);
+    const main=el('button',{type:'button',className:'vrow',onclick:()=>pick(v,src)},el('span',{className:'t',textContent:one?'شغّل الفيديو':(v.t||'فيديو'),dir:'auto'}),el('span',{className:'muted',textContent:seconds?Study24.videoTime(seconds):''}));
     if(!tog)return main;
     const chk=btn(fin?'خلصان':g('خلصته','خلصتيه'),()=>toggleVid(src,v),'quiet vchk'+(fin?' ok':''));
-    return el('div',{className:'vr'+(fin?' fin':'')},main,chk);
+    return el('div',{},el('div',{className:'vr'+(fin?' fin':'')},main,chk),videoDurationEditor(src,v));
   });
   return el('div',{className:'box lecture'},
     el('div',{className:'row'},el('h2',{textContent:src.title,dir:'auto'}),...(del?[del]:[])),
@@ -1752,7 +1826,7 @@ function acknowledge(completed){
   if(completed && S.rev)revDone(S.rev);
   const task=tasks.find(t=>t.id===S.taskId);
   if(completed && task){task.done=true;task.day=day();saveTasks()}
-  if(completed&&S.videoKey){const src=vids.find(v=>v.key===S.videoKey);if(src){src.done=[...new Set([...(src.done||[]),S.videoId])];save('vids',vids)}}
+  if(completed&&S.videoKey&&!Number.isInteger(task?.videoStart)){const src=vids.find(v=>v.key===S.videoKey);if(src){src.done=[...new Set([...(src.done||[]),S.videoId])];save('vids',vids)}}
   if(completed){S.rev='';S.taskId=''}
   const m=S.brkMs||(stats.count%4===0?cfg.long:cfg.brk)*60000;
   Object.assign(S,{phase:'break',rem:m,total:m,skip:0});
@@ -3297,11 +3371,16 @@ function taskEdit(t,wrap){
   wrap.append(el('div',{className:'task-edit'},el('label',{className:'fl'},'المهمة',name),el('label',{className:'fl'},'المادة',sub),el('div',{className:'two-col'},el('label',{className:'fl'},'التاريخ',date),el('label',{className:'fl'},'الوقت',time),el('label',{className:'fl'},'الدقائق',mins),el('label',{className:'fl'},'الأولوية',prio)),btn('حفظ التعديل',()=>{if(!name.value.trim()||!Study24.validDate(date.value))return;Object.assign(t,{text:name.value.trim(),date:date.value,time:time.value,minutes:Study24.clamp(mins.value,1,180,cfg.work),priority:+prio.value,sid:sub.value,auto:false,...(prepKind(t)&&sub.value!==t.sid?{kind:'',key:'',prepKey:'',examDate:'',examId:'',examTitle:''}:{})});saveTasks();invalidatePlan();renderExtra()},'primary')));
 }
 const plannerDate=(d,options={weekday:'long',day:'numeric',month:'long'})=>new Date(d+'T12:00:00').toLocaleDateString('ar-EG',options);
-const plannerKind=t=>t.kind==='exam-review'?'review':t.kind==='exam-mock'?'mock':t.kind==='actual-exam'?'exam':t.kind==='spaced-review'?'review':t.manual?'manual':'study';
-const plannerLabel=t=>({review:'مراجعة',mock:'امتحان تدريبي',exam:'امتحان حقيقي',manual:'مهمة يدوية',study:'مذاكرة'})[plannerKind(t)];
+const plannerKind=t=>t.kind==='exam-review'?'review':t.kind==='exam-mock'?'mock':t.kind==='actual-exam'?'exam':t.kind==='spaced-review'?'review':t.manual?'manual':t.videoId?'video':t.fid?'lecture':'study';
+const plannerLabel=t=>({review:'مراجعة',mock:'امتحان تدريبي',exam:'امتحان حقيقي',manual:'مهمة يدوية',video:'فيديو',lecture:'محاضرة',study:'مذاكرة'})[plannerKind(t)];
+function videoPlanNote(t){
+  if(t.videoEstimated)return 'المدة تقديرية · عدّل مدة الفيديو من موادي';
+  if(!Number.isInteger(t.videoStart)||!Number.isInteger(t.videoEnd))return '';
+  return '\u2066'+Study24.videoTime(t.videoStart)+' – '+Study24.videoTime(t.videoEnd)+'\u2069';
+}
 function plannerIcon(kind){
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg'),use=document.createElementNS('http://www.w3.org/2000/svg','use');
-  svg.setAttribute('class','ic');svg.setAttribute('aria-hidden','true');use.setAttribute('href','#i-'+({study:'book',review:'clock',mock:'check',exam:'calendar',manual:'check'}[kind]||'book'));svg.append(use);return svg;
+  svg.setAttribute('class','ic');svg.setAttribute('aria-hidden','true');use.setAttribute('href','#i-'+({video:'play',study:'book',review:'clock',mock:'check',exam:'calendar',manual:'check'}[kind]||'book'));svg.append(use);return svg;
 }
 function plannerTag(t){
   const kind=plannerKind(t),tag=el('span',{className:'kind-tag'},plannerIcon(kind),plannerLabel(t));tag.dataset.kind=kind;return tag;
@@ -3324,7 +3403,7 @@ function renderTasks(){
     wrap.dataset.kind=kind;wrap.dataset.done=String(!!t.done);
     const c=el('input',{type:'checkbox',checked:!!t.done});c.setAttribute('aria-label','إكمال '+t.text);
     c.onchange=()=>{t.done=c.checked;t.day=day();saveTasks();invalidatePlan();renderExtra()};
-    const subject=s?.name||t.subjectName||'',meta=[t.minutes?dur(t.minutes):'',t.time||'',t.priority>1?priorityText(t.priority):'',prepKind(t)?'امتحان '+plannerDate(t.examDate,{day:'numeric',month:'short'}):'',prepKind(t)?prepNote(t):'',!t.done&&Study24.taskDate(t,today)<today?'متأخرة':''].filter(Boolean);
+    const subject=s?.name||t.subjectName||'',meta=[t.minutes?dur(t.minutes):'',videoPlanNote(t),t.time||'',t.priority>1?priorityText(t.priority):'',prepKind(t)?'امتحان '+plannerDate(t.examDate,{day:'numeric',month:'short'}):'',prepKind(t)?prepNote(t):'',!t.done&&Study24.taskDate(t,today)<today?'متأخرة':''].filter(Boolean);
     const start=btn(t.kind==='exam-mock'?'حل امتحان':t.kind==='exam-review'?'راجع المادة':g('ابدأ','ابدئي'),()=>startTask(t),'primary'),edit=btn('تعديل',()=>taskEdit(t,wrap),'quiet'),remove=btn('✕',()=>{tasks=tasks.filter(x=>x!==t);saveTasks();invalidatePlan();renderExtra()},'quiet');remove.setAttribute('aria-label','حذف المهمة');
     wrap.append(el('div',{className:'task'+(t.done?' done':'')},el('label',{className:'chk'},c,el('span',{className:'task-copy'},el('b',{textContent:t.text,dir:'auto'}),el('span',{className:'task-tags'},plannerTag({...t,manual:!t.auto&&!prepKind(t)}),...(subject&&!t.text.includes(subject)?[el('span',{className:'task-subject',textContent:subject,dir:'auto'})]:[]))))),
       ...(meta.length?[el('div',{className:'task-meta',textContent:meta.join(' · ')})]:[]),
@@ -3344,7 +3423,8 @@ function startTask(t){
   }else if(t.videoKey){
     const src=vids.find(v=>v.key===t.videoKey),v=src?.items.find(v=>v.id===t.videoId);
     if(!v)return say('الفيديو مش موجود في المكتبة.');
-    S={f:null,s:{label:t.text,free:true},video:ytUrl(v.id,src.kind==='list'?src.id:null),videoKey:src.key,videoId:v.id,taskId:t.id,sid:t.sid||'',phase:'work',rem:m,total:m,running:false,out:0};
+    const from=Number.isInteger(t.videoStart)&&t.videoStart>0?t.videoStart:0;
+    S={f:null,s:{label:[t.text,videoPlanNote(t)].filter(Boolean).join(' · '),free:true},video:ytUrl(v.id,src.kind==='list'?src.id:null,from),videoKey:src.key,videoId:v.id,taskId:t.id,sid:t.sid||'',phase:'work',rem:m,total:m,running:false,out:0};
   }else if(t.fid){return say('المحاضرة مش موجودة في المكتبة. استرجعها أو عدّل المهمة.')}
   else S={f:null,plain:true,taskId:t.id,sid:t.sid||'',s:{label:t.text,free:true},phase:'work',rem:m,total:m,running:false,out:0};
   openFocus();run();
@@ -3377,20 +3457,39 @@ function planUnits(){
   const today=day(),result=Study24.examPrepUnits(subjects,{today,minutes:planSettings.minutes,work:cfg.work,existing:tasks});
   for(const s of subjects.filter(s=>!s.archived)){
     const exam=Study24.nextExam(s,today),deadline=exam?(exam.date>today?Study24.shift(exam.date,-1):today):Study24.shift(today,6),priority=Number(s.priority)||1;
-    let order=0;
+    const lectures=[],videos=[],seenVideos=new Set();
+    const sources=vids.filter(v=>v.subj===s.id);
+    const watched=new Set(sources.flatMap(src=>src.done||[]));
     for(const f of subLectures(s))for(const part of sessions(f))if(!isDone(f,part)){
-      result.push({key:`f:${f.id}:${part.a}:${part.b}`,sid:s.id,fid:f.id,a:part.a,b:part.b,label:part.label,text:`${base(f.name)} · ${part.label}`,minutes:cfg.work,priority,deadline,order:order++});
+      lectures.push({key:`f:${f.id}:${part.a}:${part.b}`,sid:s.id,subjectName:s.name,fid:f.id,a:part.a,b:part.b,label:part.label,text:`${base(f.name)} · ${part.label}`,minutes:cfg.work,priority,deadline});
     }
-    for(const src of vids.filter(v=>v.subj===s.id))for(const item of src.items)if(!(src.done||[]).includes(item.id)){
-      const chunks=String(item.d||'').split(':').map(Number),duration=chunks.every(Number.isFinite)?chunks.reduce((a,b)=>a*60+b,0):0;
-      result.push({key:`v:${src.key}:${item.id}`,sid:s.id,videoKey:src.key,videoId:item.id,text:item.t||'فيديو',minutes:duration?Study24.clamp(Math.ceil(duration/60),1,180,cfg.work):cfg.work,priority,deadline,order:order++});
+    // Prefer the occurrence with a known duration when the same video is saved twice.
+    const durations=new Map();
+    for(const src of sources)for(const item of src.items)if(itemDuration(item)&&!durations.has(item.id))durations.set(item.id,itemDuration(item));
+    for(const src of sources)for(const item of src.items){
+      if(watched.has(item.id)||seenVideos.has(item.id))continue;
+      seenVideos.add(item.id);
+      const booked=tasks.filter(t=>(t.done||!t.auto)&&videoTaskMatches(t,src,item));
+      if(booked.some(t=>!Number.isInteger(t.videoStart)))continue;
+      const duration=durations.get(item.id)||0;
+      const videoRanges=duration?Study24.remainingVideoRanges(duration,booked):[];
+      if(duration&&!videoRanges.length)continue;
+      videos.push({key:`v:${src.key}:${item.id}`,sid:s.id,subjectName:s.name,videoKey:src.key,videoId:item.id,text:item.t||'فيديو',
+        minutes:duration?Math.ceil(duration/60):Math.min(cfg.work,planSettings.minutes),videoDuration:duration,
+        videoRanges,videoEstimated:!duration,priority,deadline});
+    }
+    let order=0;
+    for(let i=0;i<Math.max(lectures.length,videos.length);i++){
+      if(lectures[i])result.push({...lectures[i],order:order++});
+      if(videos[i])result.push({...videos[i],order:order++});
     }
   }
   const occupied=new Set(tasks.filter(t=>!t.auto&&!t.done||prepKind(t)&&t.done).map(t=>t.key).filter(Boolean));
   return result.filter(u=>!occupied.has(u.key));
 }
 function planEntry(t,manual=false){
-  const item={...t,manual},kind=plannerKind(item),row=el('div',{className:'plan-entry'},el('span',{className:'plan-icon'},plannerIcon(kind)),el('div',{className:'plan-entry-copy'},el('span',{className:'kind-tag',textContent:plannerLabel(item)}),el('b',{textContent:t.text,dir:'auto'}),...(prepKind(t)?[el('small',{textContent:'الامتحان '+plannerDate(t.examDate,{day:'numeric',month:'short'})+' · '+prepNote(t)})]:manual?[el('small',{textContent:'مهمة حالية · هتفضل محفوظة'})]:[])),...(t.minutes?[el('span',{className:'plan-entry-time',textContent:dur(t.minutes)})]:[]));
+  const note=prepKind(t)?'الامتحان '+plannerDate(t.examDate,{day:'numeric',month:'short'})+' · '+prepNote(t):manual?'مهمة حالية · هتفضل محفوظة':[t.subjectName,videoPlanNote(t)].filter(Boolean).join(' · ');
+  const item={...t,manual},kind=plannerKind(item),row=el('div',{className:'plan-entry'},el('span',{className:'plan-icon'},plannerIcon(kind)),el('div',{className:'plan-entry-copy'},el('span',{className:'kind-tag',textContent:plannerLabel(item)}),el('b',{textContent:t.text,dir:'auto'}),...(note?[el('small',{textContent:note})]:[])),...(t.minutes?[el('span',{className:'plan-entry-time',textContent:dur(t.minutes)})]:[]));
   row.dataset.kind=kind;return row;
 }
 function planDayCard(d,list,manual,events,result){
@@ -3416,22 +3515,23 @@ function renderPlanPreview(){
   const scheduled=group(result.scheduled),kept=group(manual),examDays=group(events);
   $('planpreview').replaceChildren(...Array.from({length:7},(_,i)=>{const d=Study24.shift(from,i);return planDayCard(d,scheduled.get(d)||[],kept.get(d)||[],examDays.get(d)||[],result)}));
 }
+const suggestPlan=()=>Study24.makePlan(planUnits(),{today:day(),minutes:planSettings.minutes,days:planSettings.days,existing:tasks});
 function buildPlan(){
   planSettings.minutes=Study24.clamp($('planminutes').value,15,720,120);$('planminutes').value=planSettings.minutes;save('study24plan',planSettings);
   if(!planSettings.days.length){invalidatePlan();$('planmsg').textContent='اختار يوم مذاكرة واحد على الأقل.';return}
-  const units=planUnits(),result=Study24.makePlan(units,{today:day(),minutes:planSettings.minutes,days:planSettings.days,existing:tasks});
+  const result=suggestPlan();
   pendingPlan=result;planPage=0;
   const reviews=result.scheduled.filter(t=>t.kind==='exam-review').length,mocks=result.scheduled.filter(t=>t.kind==='exam-mock').length;
   const stats=[['study',result.scheduled.length,'مهمة مقترحة'],['review',reviews,'مراجعات امتحان'],['mock',mocks,'امتحانات تدريبية'],['exam',result.unscheduled.length,'لم تُجدول']];
   $('planstats').replaceChildren(...stats.map(([kind,n,title])=>{const node=el('div',{className:'plan-stat'},el('b',{textContent:String(n)}),el('small',{textContent:title}));node.dataset.kind=kind;return node}));$('planstats').hidden=false;
   $('planmsg').textContent=result.scheduled.length?'راجع الأسابيع قبل الاعتماد. الوقت يشمل المهام اليدوية الحالية.':'مفيش مهام جديدة مناسبة للوقت الحالي.';
-  const issues=$('planissues');issues.hidden=!result.unscheduled.length;issues.open=false;issues.querySelector('summary').textContent=result.unscheduled.length+' مهمة مش هتلحق في الوقت المتاح';issues.querySelector('ul').replaceChildren(...result.unscheduled.slice(0,100).map(t=>el('li',{textContent:t.text+' · '+dur(t.minutes)+' · قبل '+plannerDate(t.deadline,{day:'numeric',month:'short'})})),...(result.unscheduled.length>100?[el('li',{textContent:'و'+(result.unscheduled.length-100)+' مهام أخرى'})]:[]));
+  const issues=$('planissues');issues.hidden=!result.unscheduled.length;issues.open=false;issues.querySelector('summary').textContent=result.unscheduled.length+' مهمة مش هتلحق في الوقت المتاح';issues.querySelector('ul').replaceChildren(...result.unscheduled.slice(0,100).map(t=>el('li',{textContent:[t.text,videoPlanNote(t),dur(t.minutes),'آخر يوم '+plannerDate(t.deadline,{day:'numeric',month:'short'})].filter(Boolean).join(' · ')})),...(result.unscheduled.length>100?[el('li',{textContent:'و'+(result.unscheduled.length-100)+' مهام أخرى'})]:[]));
   $('planapply').hidden=!result.scheduled.length;renderPlanPreview();
 }
 function applyPlan(){
   if(!pendingPlan)return;
-  const fresh=new Set(planUnits().map(u=>u.key)),list=pendingPlan.scheduled.filter(t=>fresh.has(t.key));
-  if(list.length!==pendingPlan.scheduled.length){invalidatePlan();return say('الخطة اتغيرت. اعرض جدول جديد.')}
+  const list=suggestPlan().scheduled;
+  if(JSON.stringify(list)!==JSON.stringify(pendingPlan.scheduled)){invalidatePlan();return say('الخطة اتغيرت. اعرض جدول جديد.')}
   const next=[...tasks.filter(t=>!t.auto||t.done),...list.map(t=>({...t,id:uid(),done:false,day:day(),auto:true}))];
   if(!save('tasks',next))return;
   tasks=next;invalidatePlan();$('smartplan').open=false;setPlanDay(list.map(t=>t.date).sort()[0]||day());renderExtra();
@@ -3753,6 +3853,7 @@ $('studyremind').onchange=$('studyremindtime').onchange=()=>{opt.studyRemind=$('
 for(const b of $('focuspresets').querySelectorAll('button'))b.onclick=()=>{cfg.work=+b.dataset.work;cfg.brk=+b.dataset.break;$('work').value=cfg.work;$('brk').value=cfg.brk;save('cfg',cfg);summary();invalidatePlan();for(const x of $('focuspresets').querySelectorAll('button'))x.setAttribute('aria-pressed',x===b)};
 /* what's new: shown once after an update. Every release adds its own entry at the top (make.py checks this) */
 const NEWS=[
+  ['0.25.1',['الجدول بيميز الفيديوهات والمحاضرات ويجمع بينهم حسب محتوى المادة','الفيديوهات الطويلة بتتوزع حسب مدتها والوقت المتاح، وتقدر تضبط المدة من موادي']],
   ['0.25.0',['تاب المساعد بتصميم جديد وسياق اختياري لكل مادة','ردود تدريجية مع إيقاف وإعادة المحاولة وإملاء وقراءة صوتية','حفظ المحادثات والمرفقات بدون الحدود القديمة ودمجها في النسخ الاحتياطية','مراجع للصفحات المتاحة، ملخصات ومهام وكروت واختبارات بعد تأكيدك','اختبارات تكيفية حسب نتائجك السابقة وإدارة أفضل للطلبات والاستهلاك']],
   ['0.24.0',['تقويم المهام والامتحانات وجدول مذاكرة محلي تلقائي','مراجعات قبل الامتحانات وامتحانات تدريبية شاملة من محاضرات المادة','عرض أسبوعي واضح للجدول مع مؤشرات الوقت والإنجاز والفلاتر','بحث المكتبة والمفضلة والأرشيف وسلة المحذوفات','ترتيب المواد حسب أقرب امتحان وحفظ اختيار الترتيب','استكمال القراءة وسجل الجلسات ومراجعة الكروت حسب المستوى','أدوات قراءة جديدة ودمج النسخ الاحتياطية بدون استبدال البيانات الحالية']],
   ['0.23.0',['واجهة جديدة بخمس تبويبات وتنظيم أوضح للمواد وخطة المذاكرة','لوحة رئيسية لوقت المذاكرة وهدف الأسبوع','حركة افتتاح خفيفة بشعار التطبيق وانتقالات سريعة بين الشاشات','تصميم أخف مع الحفاظ على أوضاع المظهر وكل الخصائص']],
