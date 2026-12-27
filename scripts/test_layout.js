@@ -279,6 +279,21 @@ async function test() {
     document.querySelector('[data-t="subjects"]').click();
     return !document.getAnimations().some(a=>a.id==='ys-tab-enter')&&getComputedStyle(document.getElementById('nav'),'::before').transitionDuration==='0s';
   })()`),'System reduced motion was ignored');
+  // Seed content through the same storage the app reads on launch.
+  await run(`(() => {
+    const subjects=JSON.parse(localStorage.getItem('subjects'));
+    const math=subjects.find(s=>s.id==='math');
+    delete math.exam;math.exams=[];
+    subjects.push({id:'video-only',name:'Videos only'},{id:'lecture-only',name:'Lectures only'});
+    localStorage.setItem('subjects',JSON.stringify(subjects));
+    localStorage.setItem('tasks',JSON.stringify(JSON.parse(localStorage.getItem('tasks')).filter(t=>t.done)));
+    localStorage.setItem('vids',JSON.stringify([
+      {key:'video:aaaabbbbccc',id:'aaaabbbbccc',kind:'video',title:'Long lesson',subj:'video-only',items:[{id:'aaaabbbbccc',t:'Long lesson',d:'1:15:10'}]},
+      {key:'video:ddddeeeefff',id:'ddddeeeefff',kind:'video',title:'Short lesson',subj:'math',items:[{id:'ddddeeeefff',t:'Short lesson',d:'12:30'}]},
+      {key:'video:gggghhhhiii',id:'gggghhhhiii',kind:'video',title:'Unknown duration',subj:'video-only',items:[{id:'gggghhhhiii',t:'Unknown duration',d:''}]}
+    ]));
+    return true;
+  })()`);
   const oldDocumentTime=await run("performance.timeOrigin");
   await send('Page.reload');
   for(let i=0;i<100;i++){
@@ -290,43 +305,47 @@ async function test() {
   assert(await run("JSON.parse(localStorage.getItem('subjects')).some(s=>s.name==='برمجة') && JSON.parse(localStorage.getItem('tasks'))[0].done"),'Data lost on relaunch');
   assert(await run("document.getElementById('libsort').value==='exam'"),'Sort preference lost on relaunch');
   await click('[data-t=chat]');assert(await run("document.getElementById('aimsgs').textContent.includes('Derivative explanation')"),'Assistant history lost on relaunch');
+  await click('[data-t="subjects"]');
   await run(`(() => {
-    subjects.push({id:'video-only',name:'Videos only'},{id:'lecture-only',name:'Lectures only'});
-    const file=subLectures(subjects.find(s=>s.id==='math'))[0];
-    mem.set('planner-lecture',{...file,id:'planner-lecture',subj:'lecture-only'});
-    vids=[
-      {key:'video:aaaabbbbccc',id:'aaaabbbbccc',kind:'video',title:'Long lesson',subj:'video-only',items:[{id:'aaaabbbbccc',t:'Long lesson',d:'1:15:10'}]},
-      {key:'video:ddddeeeefff',id:'ddddeeeefff',kind:'video',title:'Short lesson',subj:'math',items:[{id:'ddddeeeefff',t:'Short lesson',d:'12:30'}]},
-      {key:'video:gggghhhhiii',id:'gggghhhhiii',kind:'video',title:'Unknown duration',subj:'video-only',items:[{id:'gggghhhhiii',t:'Unknown duration',d:''}]}
-    ];
-    render();return true;
+    const subject=[...document.querySelectorAll('#files .subject')].find(x=>x.querySelector('.sname')?.textContent==='Lectures only');
+    const panel=subject.querySelector('.lecp');
+    panel.open=true;
+    const input=document.getElementById('file'),upload=[...panel.querySelectorAll('button')].find(b=>b.textContent.includes('محاضرة للمادة'));
+    input.click=()=>{};upload.click();delete input.click;
+    const dt=new DataTransfer();dt.items.add(new File(['Planner lecture.'], 'planner-notes.txt',{type:'text/plain'}));
+    input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));return true;
   })()`);
-  assert(await run(`(() => {
-    const units=planUnits();
-    const kinds=id=>[...new Set(units.filter(t=>t.sid===id&&!prepKind(t)).map(t=>t.videoId?'video':'lecture'))];
-    return kinds('video-only').join() === 'video' && kinds('lecture-only').join() === 'lecture' && kinds('math').join() === 'lecture,video';
-  })()`));
+  for(let i=0;i<50;i++){if(await run("document.getElementById('files').textContent.includes('planner-notes')"))break;await sleep(100)}
+  assert(await run("document.getElementById('files').textContent.includes('planner-notes')"));
   await click('[data-t="planner"]');
   await run("document.getElementById('smartplan').open=true;document.getElementById('planminutes').value='30';true");
   await click('#planbuild');
   assert(await run("document.querySelector('#planpreview [data-kind=video]')&&document.getElementById('planpreview').textContent.includes('المدة تقديرية')"));
   await click('#planapply');
-  const parts=await run("tasks.filter(t=>t.videoId==='aaaabbbbccc').map(t=>[t.videoStart,t.videoEnd,t.minutes])");
+  const tasksFromDisk=()=>run("JSON.parse(localStorage.getItem('tasks'))");
+  let saved=await tasksFromDisk();
+  const kinds=id=>new Set(saved.filter(t=>!t.done&&t.auto&&t.sid===id).map(t=>t.videoId?'video':t.fid?'lecture':'other'));
+  assert.deepEqual(kinds('video-only'),new Set(['video']));
+  assert.deepEqual(kinds('lecture-only'),new Set(['lecture']));
+  assert.deepEqual(kinds('math'),new Set(['lecture','video']));
+  const parts=saved.filter(t=>t.videoId==='aaaabbbbccc');
   assert(parts.length>=3);
-  assert.equal(parts[0][0],0);
-  assert.equal(parts.at(-1)[1],4510);
-  assert(parts.every(([from,to,minutes],i)=>minutes<=30&&(!i||from===parts[i-1][1])));
-  assert(await run(`(() => {
-    const parts=tasks.filter(t=>t.videoId==='aaaabbbbccc');
-    parts[0].done=true;
-    const unit=planUnits().find(u=>u.videoId==='aaaabbbbccc');
-    if(unit.videoRanges[0][0]!==parts[0].videoEnd||videoIsDone(vids[0],vids[0].items[0]))return false;
-    Android.ytShow=(top,url)=>{window.playbackUrl=url};Android.ytHide=()=>{};
-    startTask(parts[1]);
-    const url=window.playbackUrl;
-    stop();
-    return new URL(url).searchParams.get('t')===parts[1].videoStart+'s';
-  })()`));
+  assert.equal(parts[0].videoStart,0);
+  assert.equal(parts.at(-1).videoEnd,4510);
+  assert(parts.every((part,i)=>part.minutes<=30&&(!i||part.videoStart===parts[i-1].videoEnd)));
+  const selectDay=d=>run(`document.getElementById('caldate').value=${JSON.stringify(d)};document.getElementById('caldate').dispatchEvent(new Event('change'));true`);
+  const longRow="[...document.querySelectorAll('#tasks .task-wrap')].find(t=>t.dataset.done==='false'&&t.querySelector('.task-copy b').textContent==='Long lesson')";
+  await selectDay(parts[0].date);
+  await run(`${longRow}.querySelector('input[type=checkbox]').click();true`);
+  await run("document.getElementById('smartplan').open=true;true");
+  await click('#planbuild');await click('#planapply');
+  saved=await tasksFromDisk();
+  const remainingParts=saved.filter(t=>t.videoId==='aaaabbbbccc'&&!t.done);
+  assert.equal(remainingParts[0].videoStart,parts[0].videoEnd);
+  await selectDay(remainingParts[0].date);
+  await run(`Android.ytShow=(top,url)=>{window.playbackUrl=url};Android.ytHide=()=>{};${longRow}.querySelector('button.primary').click();true`);
+  assert.equal(await run("new URL(window.playbackUrl).searchParams.get('t')"),remainingParts[0].videoStart+'s');
+  await click('#stopbtn');await click('#cbtns button:nth-child(2)');
   console.log('PASS: content-aware plans, video time ranges, estimated duration, split progress, and timestamp playback URL.');
   assert.deepEqual(errors,[]);
   console.log('PASS: browser boot, 5 tabs, RTL layouts at 320/390/768px in light/dark, subject and task persistence, timer and settings.');
